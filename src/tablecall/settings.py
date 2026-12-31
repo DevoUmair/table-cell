@@ -11,6 +11,9 @@ from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_va
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GROQ_URL = "https://api.groq.com/openai/v1"
+# In front of a model name, this means: not on this computer, but at Groq.
+GROQ = "groq/"
 
 
 class Settings(BaseSettings):
@@ -42,7 +45,13 @@ class Settings(BaseSettings):
     llm_fallback_api_key: SecretStr = SecretStr("")
     llm_fallback_reasoning_effort: str | None = None
 
-    tts_provider: Literal["pocket", "kokoro"] = "pocket"
+    # What hears the guest: "tinyasr" or a size of Whisper such as "whisper-base.en", both on this
+    # computer, or "groq/whisper-large-v3-turbo", which sends the sound to Groq.
+    stt_model: str = "tinyasr"
+    # Only for Groq. Empty: the Groq key of a language model above is used.
+    stt_api_key: SecretStr = SecretStr("")
+
+    tts_model: Literal["pocket-tts", "kokoro"] = "pocket-tts"
     pocket_tts_url: str = "http://localhost:8001"
     pocket_tts_voice: str = "alba"
     kokoro_url: str = "http://localhost:8880/v1"
@@ -89,6 +98,23 @@ class Settings(BaseSettings):
             self.llm_fallback_base_url = self.llm_fallback_base_url or GEMINI_URL
             self.llm_fallback_reasoning_effort = self.llm_fallback_reasoning_effort or "low"
         return self
+
+    @field_validator("stt_model")
+    @classmethod
+    def _is_a_known_kind(cls, model: str) -> str:
+        if model != "tinyasr" and not model.startswith(("whisper-", GROQ)):
+            raise ValueError(
+                "STT_MODEL must be tinyasr, whisper-base.en or groq/whisper-large-v3-turbo"
+            )
+        return model
+
+    def groq_key(self) -> str:
+        """The key for speech recognition at Groq, or an empty text."""
+        candidates = [(GROQ_URL, self.stt_api_key)]
+        candidates.append((self.llm_base_url, self.llm_api_key))
+        candidates.append((self.llm_fallback_base_url or "", self.llm_fallback_api_key))
+        keys = [key.get_secret_value() for url, key in candidates if "api.groq.com" in url]
+        return next((key for key in keys if key), "")
 
     @field_validator("llm_base_url", "llm_fallback_base_url")
     @classmethod

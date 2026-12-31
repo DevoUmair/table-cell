@@ -1,5 +1,5 @@
-"""`tablecall check` tests your keys, `tablecall api` runs the web API, and `tablecall agent ...`
-runs the phone agent."""
+"""`tablecall check` tests your keys, `tablecall api` runs the web API, `tablecall agent ...` runs
+the phone agent, and `tablecall benchmark` measures it."""
 
 from __future__ import annotations
 
@@ -15,6 +15,25 @@ def main() -> None:
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8000)
     commands.add_parser("check", help="test every key and service in .env")
+    benchmark = commands.add_parser(
+        "benchmark", help="let a recorded guest talk to the agent, and measure every part"
+    )
+    benchmark.add_argument("--stt", nargs="+", metavar="MODEL", help="STT_MODEL values to compare")
+    benchmark.add_argument("--tts", nargs="+", metavar="MODEL", help="TTS_MODEL values to compare")
+    benchmark.add_argument(
+        "--llm",
+        nargs="+",
+        choices=["main", "fallback"],
+        help="use only the main or only the second model. Without this: as in a real call",
+    )
+    benchmark.add_argument("--repeat", type=int, default=1, help="how often each setup runs")
+    benchmark.add_argument(
+        "--pause",
+        type=float,
+        default=0,
+        metavar="SECONDS",
+        help="wait before each sentence, for a model with a small free limit per minute",
+    )
     commands.add_parser(
         "agent",
         help="run the phone agent: `agent dev`, `agent start` or `agent download-files`",
@@ -28,6 +47,10 @@ def main() -> None:
         from .check import run
 
         sys.exit(0 if asyncio.run(run()) else 1)
+    elif arguments.command == "benchmark":
+        from .benchmark.run import run as run_benchmark
+
+        sys.exit(0 if asyncio.run(run_benchmark(arguments)) else 1)
     elif arguments.command == "api":
         import uvicorn
 

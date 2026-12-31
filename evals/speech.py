@@ -1,7 +1,7 @@
 """Compare TinyASR with Whisper on your own recordings.
 
     uv run python -m evals.speech recordings/
-    uv run --with faster-whisper python -m evals.speech recordings/ --whisper base.en
+    uv run python -m evals.speech recordings/ --whisper base.en
 
 The folder holds pairs: `1.wav` and `1.txt` with the words that were said. Each recording is
 first reduced to 8 kHz, the quality of a phone call.

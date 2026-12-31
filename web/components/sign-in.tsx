@@ -2,7 +2,13 @@ import { type FormEvent, useState } from "react";
 
 import { api } from "../lib/api";
 
-export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+export function SignIn({
+  title = "Bookings",
+  onSignedIn,
+}: {
+  title?: string;
+  onSignedIn: () => void;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -23,7 +29,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   return (
     <main className="centre">
       <form className="card" onSubmit={submit}>
-        <h1>Bookings</h1>
+        <h1>{title}</h1>
         <label>
           Staff password
           <input name="password" type="password" autoComplete="current-password" required autoFocus />

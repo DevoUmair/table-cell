@@ -6,6 +6,7 @@ import pytest
 
 from tablecall.api import app as app_module
 from tablecall.api.app import create_app
+from tablecall.measure import Turn, TurnLog, now
 from tablecall.settings import Settings
 
 from .conftest import DATABASE_URL, ROOT, FixedRestaurant
@@ -180,6 +181,38 @@ async def test_the_daily_limit_of_browser_calls(pool, log, monkeypatch, limit, c
     ):
         assert (await client.post("/browser-call")).status_code == status
         assert (await client.get("/about")).json()["calls"] is (limit > 0)
+
+
+async def test_a_call_names_the_models_that_answered(staff, pool, log):
+    for call_id in ("answered", "silent"):
+        await log.start(call_id, caller_phone=None, channel="browser")
+    await TurnLog(pool).save(
+        [
+            Turn("call", "answered", "whisper-base.en", llm, "pocket-tts", now())
+            for llm in ("gemini", "groq", "gemini", "")
+        ]
+    )
+    calls = {call["id"]: call for call in (await staff.get("/calls")).json()}
+    assert calls["answered"]["stt_model"] == "whisper-base.en"
+    assert calls["answered"]["llm_models"] == ["gemini", "groq"]
+    assert calls["answered"]["tts_model"] == "pocket-tts"
+    assert calls["silent"]["stt_model"] is None and calls["silent"]["llm_models"] is None
+
+
+async def test_the_benchmark_report(staff, pool):
+    turn = Turn("benchmark", None, "tinyasr", "gemini", "pocket-tts", now(), answer_after=1.5)
+    await TurnLog(pool).save([turn])
+    report = (await staff.get("/benchmark?days=7")).json()
+    assert report["in_use"] == {
+        "stt": "tinyasr",
+        "llm": "gemini-3.5-flash-lite",
+        "llm_fallback": None,
+        "tts": "pocket-tts",
+    }
+    assert report["timezone"] == "Asia/Colombo"
+    [row] = report["turns"]
+    assert (row["source"], row["answer_after"], row["ttft"]) == ("benchmark", 1.5, None)
+    assert (await staff.get("/benchmark?days=0")).status_code == 422
 
 
 async def test_a_new_booking_reaches_open_pages(staff, service, at):

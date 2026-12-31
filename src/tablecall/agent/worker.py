@@ -8,18 +8,21 @@ from collections.abc import Callable, Coroutine
 from statistics import median
 from typing import Any
 
+import aiohttp
 from livekit import rtc
 from livekit.agents import (
     AgentServer,
     AgentSession,
-    ConversationItemAddedEvent,
+    AgentStateChangedEvent,
     ErrorEvent,
     JobContext,
     JobProcess,
     UserStateChangedEvent,
     llm,
+    stt,
     tts,
 )
+from livekit.agents.vad import VAD
 from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import openai, silero, tinyasr
 from pydantic import SecretStr
@@ -27,12 +30,15 @@ from pydantic import SecretStr
 from .. import db
 from ..bookings import BookingService, normalise_phone
 from ..calls import CallLog, Channel
+from ..measure import TurnLog
 from ..restaurant import Restaurant
-from ..settings import Settings, get_settings
+from ..settings import GROQ, GROQ_URL, Settings, get_settings
+from . import whisper
 from .booking_agent import BookingAgent
 from .chat_model import ChatModel
 from .pocket_tts import PocketTTS
 from .state import CallState
+from .stopwatch import Stopwatch
 
 logger = logging.getLogger("tablecall.agent")
 
@@ -44,8 +50,15 @@ HangUp = Callable[[str], Coroutine[Any, Any, None]]
 
 def load_models(process: JobProcess) -> None:
     """Runs before a call arrives, so that no caller waits for a model to load."""
-    tinyasr.load(LANGUAGE)
+    load_hearing(settings)
     process.userdata["vad"] = silero.VAD.load()
+
+
+def load_hearing(settings: Settings) -> None:
+    if settings.stt_model == "tinyasr":
+        tinyasr.load(LANGUAGE)
+    elif not settings.stt_model.startswith(GROQ):
+        whisper.load(settings.stt_model.removeprefix("whisper-"))
 
 
 def share_in_use(worker: AgentServer) -> float:
@@ -107,8 +120,23 @@ def chat_model(base_url: str, model: str, key: SecretStr, effort: str | None) ->
     )
 
 
-def build_tts(settings: Settings) -> tts.TTS:
-    if settings.tts_provider == "kokoro":
+def build_stt(settings: Settings, restaurant: Restaurant) -> stt.STT:
+    name = settings.stt_model
+    if name == "tinyasr":
+        return tinyasr.STT(language=LANGUAGE, keyterms=[restaurant.name])
+    if name.startswith(GROQ):
+        return openai.STT(
+            model=name.removeprefix(GROQ),
+            language=LANGUAGE,
+            base_url=GROQ_URL,
+            api_key=settings.groq_key() or "missing",
+        )
+    return whisper.WhisperSTT(name.removeprefix("whisper-"), language=LANGUAGE)
+
+
+def build_tts(settings: Settings, http: aiohttp.ClientSession | None = None) -> tts.TTS:
+    """The voice. Outside a call there is no shared `http` session, so it has to be given."""
+    if settings.tts_model == "kokoro":
         return openai.TTS(
             model="kokoro",
             voice=settings.kokoro_voice,
@@ -116,7 +144,40 @@ def build_tts(settings: Settings) -> tts.TTS:
             api_key="not-needed",
             response_format="pcm",
         )
-    return PocketTTS(base_url=settings.pocket_tts_url, voice=settings.pocket_tts_voice)
+    return PocketTTS(
+        base_url=settings.pocket_tts_url, voice=settings.pocket_tts_voice, http_session=http
+    )
+
+
+def build_session(
+    settings: Settings,
+    state: CallState,
+    vad: VAD,
+    *,
+    model: llm.LLM | None = None,
+    http: aiohttp.ClientSession | None = None,
+) -> AgentSession[CallState]:
+    """Everything that hears, thinks and speaks. A benchmark run uses it too, so it measures the
+    same thing that a guest gets."""
+    return AgentSession(
+        userdata=state,
+        stt=build_stt(settings, state.bookings.restaurant),
+        llm=model or build_llm(settings),
+        tts=build_tts(settings, http),
+        vad=vad,
+        turn_handling={
+            # Both decisions are made on this machine, so no audio leaves it for them.
+            # TinyASR can also end a turn itself, but it waits 3 seconds after a short answer that
+            # sounds unfinished. A fixed pause is steadier: 0.55 s of silence, then this delay.
+            "turn_detection": "vad",
+            "endpointing": {"min_delay": 0.6},
+            "interruption": {"mode": "vad"},
+            # Guessing the answer early is faster, but it uses up a free model quota.
+            "preemptive_generation": {"enabled": False},
+        },
+        max_tool_steps=4,
+        user_away_timeout=12.0,
+    )
 
 
 @server.rtc_session(agent_name=settings.agent_name)
@@ -147,35 +208,27 @@ async def answer(ctx: JobContext) -> None:
     )
     await log.start(state.call_id, caller_phone=caller_phone, channel=channel)
 
-    session: AgentSession[CallState] = AgentSession(
-        userdata=state,
-        stt=tinyasr.STT(language=LANGUAGE, keyterms=[restaurant.name]),
-        llm=build_llm(settings),
-        tts=build_tts(settings),
-        vad=ctx.proc.userdata["vad"],
-        turn_handling={
-            # Both decisions are made on this machine, so no audio leaves it.
-            # TinyASR can also end a turn itself, but it waits 3 seconds after a short answer that
-            # sounds unfinished. A fixed pause is steadier: 0.55 s of silence, then this delay.
-            "turn_detection": "vad",
-            "endpointing": {"min_delay": 0.6},
-            "interruption": {"mode": "vad"},
-            # Guessing the answer early is faster, but it uses up a free model quota.
-            "preemptive_generation": {"enabled": False},
-        },
-        max_tool_steps=4,
-        user_away_timeout=12.0,
+    session = build_session(settings, state, ctx.proc.userdata["vad"])
+    stopwatch = Stopwatch(
+        session,
+        source="call",
+        stt_model=settings.stt_model,
+        tts_model=settings.tts_model,
+        call_id=state.call_id,
     )
 
     async def clean_up() -> None:
+        delays = [turn.answer_after for turn in stopwatch.turns if turn.answer_after]
         try:
+            # First, because the staff page reads both as soon as the call is marked as over.
+            await TurnLog(pool).save(stopwatch.turns)
+        finally:
             await log.finish(
                 state.call_id,
                 outcome=state.outcome,
-                median_delay=median(state.delays) if state.delays else None,
+                median_delay=median(delays) if delays else None,
                 transcript=_transcript(session) if settings.store_transcripts else None,
             )
-        finally:
             await pool.close()
 
     ctx.add_shutdown_callback(clean_up)
@@ -185,7 +238,6 @@ async def answer(ctx: JobContext) -> None:
         await ctx.delete_room()
         ctx.shutdown(reason="agent hung up")
 
-    _watch_delays(session, state)
     _watch_errors(session, state, hang_up)
     _watch_silence(session, hang_up)
 
@@ -202,6 +254,7 @@ async def answer(ctx: JobContext) -> None:
         return
 
     await state.recognise_caller()
+    await _show_models(ctx.room, session, stopwatch)
     await session.start(
         agent=BookingAgent(state),
         room=ctx.room,
@@ -219,15 +272,25 @@ async def answer(ctx: JobContext) -> None:
     session.once("close", lambda _event: timer.cancel())
 
 
-def _watch_delays(session: AgentSession[CallState], state: CallState) -> None:
-    """Keep the wait between the guest's last word and the agent's first sound."""
+async def _show_models(
+    room: rtc.Room, session: AgentSession[CallState], stopwatch: Stopwatch
+) -> None:
+    """Tell the call page which models it is talking to. The second language model may take over."""
+    shown = settings.llm_model
+    tasks: set[asyncio.Task[None]] = set()
+    await room.local_participant.set_attributes(
+        {"stt": settings.stt_model, "llm": shown, "tts": settings.tts_model}
+    )
 
-    @session.on("conversation_item_added")
-    def on_item(event: ConversationItemAddedEvent) -> None:
-        if isinstance(event.item, llm.ChatMessage):
-            delay = event.item.metrics.get("e2e_latency")
-            if delay is not None:
-                state.delays.append(delay)
+    @session.on("agent_state_changed")
+    def on_state(event: AgentStateChangedEvent) -> None:
+        nonlocal shown
+        used = stopwatch.turns[-1].llm_model if stopwatch.turns else ""
+        if event.new_state == "listening" and used and used != shown:
+            shown = used
+            task = asyncio.create_task(room.local_participant.set_attributes({"llm": used}))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
 
 
 def _watch_errors(session: AgentSession[CallState], state: CallState, hang_up: HangUp) -> None:

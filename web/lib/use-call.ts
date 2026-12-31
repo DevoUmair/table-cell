@@ -1,4 +1,4 @@
-import type { LocalAudioTrack, RemoteAudioTrack, Room } from "livekit-client";
+import type { LocalAudioTrack, Participant, RemoteAudioTrack, Room } from "livekit-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "./api";
@@ -6,6 +6,9 @@ import { api } from "./api";
 export type Phase = "idle" | "connecting" | "talking" | "ended";
 export type AgentState = "listening" | "thinking" | "speaking";
 export type Line = { id: string; from: "guest" | "agent"; text: string; final: boolean };
+
+/** The models of this call, as the agent itself names them. */
+export type Models = { stt: string; llm: string; tts: string };
 
 type Meter = { calculateVolume: () => number; cleanup: () => Promise<void> };
 
@@ -17,6 +20,7 @@ export function useCall() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [agent, setAgent] = useState<AgentState>("listening");
   const [lines, setLines] = useState<Line[]>([]);
+  const [models, setModels] = useState<Models | null>(null);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
 
@@ -58,6 +62,7 @@ export function useCall() {
     setPhase("connecting");
     setAgent("listening");
     setLines([]);
+    setModels(null);
     setMuted(false);
     setError("");
     try {
@@ -76,11 +81,15 @@ export function useCall() {
 
       const call = new Room();
       room.current = call;
-      call.on(RoomEvent.TrackSubscribed, (track) => {
+      const readModels = ({ attributes: { stt, llm, tts } }: Participant) => {
+        if (stt && llm && tts) setModels({ stt, llm, tts });
+      };
+      call.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
         if (track.kind !== Track.Kind.Audio || stopped()) return;
         document.body.append(track.attach());
         meters.current.agent = createAudioAnalyser(track as RemoteAudioTrack);
         answered = true;
+        readModels(participant);
         setPhase("talking");
       });
       call.on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -89,6 +98,7 @@ export function useCall() {
       call.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
         const state = changed["lk.agent.state"];
         if (participant.isLocal || stopped()) return;
+        readModels(participant as Participant);
         if (state === "listening" || state === "thinking" || state === "speaking") setAgent(state);
       });
       call.on(RoomEvent.TranscriptionReceived, (segments, participant) => {
@@ -135,5 +145,5 @@ export function useCall() {
     setMuted(next);
   }, [muted]);
 
-  return { phase, agent, lines, muted, error, level, start, hangUp, toggleMute };
+  return { phase, agent, lines, models, muted, error, level, start, hangUp, toggleMute };
 }

@@ -27,6 +27,10 @@
 .header strong { font-size: 1.125rem; font-stretch: 88%; }
 .header span { font-size: 0.875rem; color: var(--quiet); }
 
+.models { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-left: auto; font-size: 0.8125rem; }
+.models div { display: flex; gap: 0.375rem; padding: 0.125rem 0.625rem; border-radius: 999px; background: var(--raised); }
+.models dt { color: var(--quiet); font-weight: 600; }
+
 .main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Before the call the stage fills the page. In the call it makes room for the conversation. */
@@ -183,6 +187,7 @@
 @media (max-width: 30rem) {
   .header, .controls { padding-inline: 1.125rem; }
   .lines { padding-inline: 1.125rem; }
+  .models { width: 100%; margin: 0.625rem 0 0; font-size: 0.75rem; }
 }
 /* A phone on its side has no room for the orb above the conversation. */
 @media (max-height: 30rem) {

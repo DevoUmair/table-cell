@@ -25,11 +25,11 @@ class RunOn:
 
 
 class ScriptedLLM(llm.LLM):
-    """Each entry answers one request: a string to say, a tool to call, or a RunOn."""
+    """Each entry answers one request: a string to say, a tool to call, a RunOn, or an error."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.script: deque[str | Call | RunOn] = deque()
+        self.script: deque[str | Call | RunOn | Exception] = deque()
 
     def chat(self, *, chat_ctx, tools=None, conn_options=DEFAULT_API_CONNECT_OPTIONS, **_):
         return _Stream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
@@ -38,6 +38,8 @@ class ScriptedLLM(llm.LLM):
 class _Stream(llm.LLMStream):
     async def _run(self) -> None:
         step = self._llm.script.popleft()
+        if isinstance(step, Exception):
+            raise step
         for part in step.parts if isinstance(step, RunOn) else [step]:
             if isinstance(part, str):
                 delta = llm.ChoiceDelta(role="assistant", content=part)

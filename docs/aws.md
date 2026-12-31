@@ -95,18 +95,83 @@ docker compose exec api tablecall check   # tests the keys, the database, the vo
 | --- | --- |
 | `https://book.example.com` | Guests. Press **Start call** and book a table. |
 | `https://book.example.com/staff` | Staff. The password is `STAFF_PASSWORD` in `.env`. |
+| `https://book.example.com/benchmark` | You. How fast the agent answers, with the same password. |
+
+To measure this server, while nobody is calling:
+
+```
+docker compose exec agent tablecall benchmark --stt tinyasr whisper-base.en
+```
 
 Anyone can open the first page, and each call uses your LiveKit minutes and your model quota. Look at
 `MAX_BROWSER_CALLS_PER_DAY` in `.env` before you share the address. 0 turns the page off.
 
 To answer a real phone number, go on with [phone.md](phone.md).
 
-## 6. Looking after it
+## 6. Deploy from GitHub
+
+[ci-cd.yml](../.github/workflows/ci-cd.yml) tests every change. When a change on `main` passes, it puts
+that commit on the instance named `table-cell-ec2`. GitHub asks AWS Systems Manager to run
+[deploy.sh](../deploy/aws/deploy.sh) there, so it needs no SSH key, no open port 22 and no AWS key.
+
+You connect the two once. Open **CloudShell** in the AWS console, in the region of the instance:
+
+```
+git clone https://github.com/DevoUmair/table-cell.git && cd table-cell
+
+# Makes two roles: one for GitHub, one for the server
+aws cloudformation deploy --stack-name tablecell-deploy --capabilities CAPABILITY_IAM \
+  --template-file deploy/aws/github.yml
+
+# Gives the second role to the server
+id=$(aws ec2 describe-instances --filters Name=tag:Name,Values=table-cell-ec2 \
+  Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId' --output text)
+aws ec2 associate-iam-instance-profile --instance-id $id --iam-instance-profile Name=$(aws \
+  cloudformation describe-stacks --stack-name tablecell-deploy \
+  --query "Stacks[0].Outputs[?OutputKey=='ServerProfile'].OutputValue" --output text)
+aws ec2 reboot-instances --instance-ids $id
+
+# Shows the two values for GitHub
+aws cloudformation describe-stacks --stack-name tablecell-deploy \
+  --query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output table
+```
+
+Then open **Settings > Secrets and variables > Actions** in the GitHub repository, and add:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `AWS_ROLE_ARN` | The value of `Role` |
+| Variable | `AWS_REGION` | The value of `Region`. Without this variable, GitHub only tests. |
+
+Start the first deployment with **Actions > CI/CD > Run workflow**. On a new server it installs Docker,
+gets the code, writes `.env` and stops, because only you have the keys. Fill in `.env` as in step 4, and
+run the workflow again.
+
+Each deployment then does this:
+
+1. It saves the database in `/var/backups/tablecell`. The newest seven files stay.
+2. It gets the commit and builds it, while the old version goes on running.
+3. It starts the new version and waits until every health check passes. A call in progress may finish.
+4. When the new version does not build or start, it goes back to the old one, and the run on GitHub
+   turns red. The database is not turned back.
+
+- The server must be running. If it was stopped, start it and press **Run workflow**.
+- Files that you edited on the server stay. If a commit changes the same file, the deployment stops and
+  changes nothing.
+- `.env` stays on the server and never goes to GitHub. After a change in it, press **Run workflow**.
+- The log is public, like the repository. It shows no keys and nothing about calls.
+- If `aws iam list-open-id-connect-providers` already shows `token.actions.githubusercontent.com` before
+  you start, your account knows GitHub. Then add `--parameter-overrides ExistingProvider=<that ARN>` to
+  the `deploy` command.
+- `IncorrectState` in CloudShell means that the instance has a role. Add the policy
+  `AmazonSSMManagedInstanceCore` to that role instead.
+
+## 7. Looking after it
 
 ```
 docker compose logs --since 1h agent      # what the agent did
 docker compose exec -T db pg_dump -U tablecall tablecall > backup.sql
-git pull && docker compose up -d --build  # an update; calls in progress may finish first
+sudo bash deploy/aws/deploy.sh            # an update by hand, the same way as GitHub does it
 docker compose up -d                      # after a change in .env
 docker compose down                       # stops everything and keeps the bookings
 ```
@@ -123,4 +188,5 @@ docker compose down                       # stops everything and keeps the booki
 | "The assistant is busy with other calls" | `docker compose logs agent`. The agent is not running, or `MAX_CALLS_AT_ONCE` is reached. |
 | The conversation appears, but there is no voice | `docker compose logs tts` |
 | "I have a technical problem" | The model keys or their quota: `docker compose exec api tablecall check` |
+| The deployment says that Systems Manager does not reach the server | The instance needs the role from step 6, and one restart after it got the role |
 | The staff page asks for the password again and again | `SECURE_COOKIES=true` works only on an `https://` address |

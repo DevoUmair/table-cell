@@ -40,7 +40,6 @@ class CallState:
     allowed: dict[str, Booking] = field(default_factory=dict)
     wrong_codes: int = 0
     outcome: Outcome = "no_action"
-    delays: list[float] = field(default_factory=list)
 
     async def recognise_caller(self) -> None:
         """Look up the caller's bookings before the talk, so that nobody has to spell a code."""

@@ -117,6 +117,7 @@ th { font-size: 0.8125rem; color: var(--soft); font-weight: 600; }
 th, td { padding: 0.5rem 1rem 0.5rem 0; text-align: left; white-space: nowrap; }
 td { border-top: 1px solid var(--line); }
 .number { padding-right: 0; padding-left: 1rem; text-align: right; }
+.number + .model { padding-left: 2rem; }
 
 dialog { width: min(30rem, calc(100vw - 2rem)); padding: 0; border: 0; border-radius: 10px; color: var(--ink); background: var(--paper); }
 dialog::backdrop { background: #0c1f1baa; }

@@ -11,7 +11,7 @@ from pydantic import SecretStr, ValidationError
 
 from . import db
 from .restaurant import Restaurant
-from .settings import Settings, get_settings
+from .settings import GROQ, GROQ_URL, Settings, get_settings
 
 
 class Problem(Exception):
@@ -30,6 +30,7 @@ async def run() -> bool:
         ("Staff page", _staff_page),
         ("Database", _database),
         ("LiveKit", _livekit),
+        ("Speech recognition", _hearing),
         ("Voice", _voice),
         ("Language model", _first_model),
         ("Fallback model", _second_model),
@@ -87,9 +88,35 @@ async def _livekit(settings: Settings) -> str:
     return "the key works"
 
 
+async def _hearing(settings: Settings) -> str:
+    name = settings.stt_model
+    if name.startswith(GROQ):
+        if not (key := settings.groq_key()):
+            raise Problem("STT_API_KEY is empty, and no language model in .env has a Groq key")
+        async with (
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
+            session.get(
+                f"{GROQ_URL}/models/{name.removeprefix(GROQ)}",
+                headers={"Authorization": f"Bearer {key}"},
+            ) as answer,
+        ):
+            if answer.status in (401, 403):
+                raise Problem("Groq refused the key")
+            if answer.status != 200:
+                raise Problem(f"Groq does not know {name.removeprefix(GROQ)}")
+        return f"{name}, so the sound of the calls goes to Groq"
+    if name != "tinyasr":
+        from faster_whisper import available_models
+
+        if name.removeprefix("whisper-") not in available_models():
+            sizes = ", ".join(f"whisper-{size}" for size in ("tiny.en", "base.en", "small.en"))
+            raise Problem(f"there is no {name}. Use one of {sizes}")
+    return f"{name}, on this computer"
+
+
 async def _voice(settings: Settings) -> str:
-    if settings.tts_provider != "pocket":
-        return "not checked, because it is not Pocket TTS"
+    if settings.tts_model != "pocket-tts":
+        return f"{settings.tts_model} is not checked, because it is not Pocket TTS"
     try:
         timeout = aiohttp.ClientTimeout(total=5)
         async with (

@@ -8,6 +8,7 @@ license = "MIT"
 dependencies = [
     "asyncpg>=0.30",
     "fastapi>=0.115",
+    "faster-whisper>=1.2",
     "itsdangerous>=2.2",
     "livekit-agents[openai,silero]>=1.9.7,<1.10",
     "livekit-api>=2.1,<3",

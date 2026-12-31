@@ -40,6 +40,9 @@ export type Call = {
   ended_at: string | null;
   outcome: string;
   median_delay: number | null;
+  stt_model: string | null;
+  llm_models: string[] | null;
+  tts_model: string | null;
 };
 
 export type Message = {
@@ -50,6 +53,34 @@ export type Message = {
   created_at: string;
   done_at: string | null;
 };
+
+/** One answer of the agent. Times are in seconds, and null means that it was not measured. */
+export type Turn = {
+  id: number;
+  source: "call" | "benchmark";
+  call_id: string | null;
+  stt_model: string;
+  llm_model: string;
+  tts_model: string;
+  at: string;
+  words_after: number | null;
+  turn_after: number | null;
+  answer_after: number | null;
+  stt_time: number | null;
+  stt_sound: number | null;
+  word_errors: number | null;
+  ttft: number | null;
+  llm_time: number | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  ttfa: number | null;
+  tts_time: number | null;
+  tts_sound: number | null;
+};
+
+export type InUse = { stt: string; llm: string; llm_fallback: string | null; tts: string };
+
+export type Benchmark = { in_use: InUse; timezone: string; turns: Turn[] };
 
 export class ApiError extends Error {
   constructor(
@@ -105,6 +136,8 @@ export const api = {
     request<Booking>("PUT", `/bookings/${id}`, change),
   cancel: (id: number) => request<Booking>("POST", `/bookings/${id}/cancel`),
   calls: () => request<Call[]>("GET", "/calls"),
+  benchmark: (days: number | null) =>
+    request<Benchmark>("GET", `/benchmark${days ? `?days=${days}` : ""}`),
   messages: () => request<Message[]>("GET", "/messages"),
   messageDone: (id: number) => request<void>("POST", `/messages/${id}/done`),
 };

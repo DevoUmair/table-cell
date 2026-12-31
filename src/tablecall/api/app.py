@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from livekit import api as livekit_api
 from pydantic import AwareDatetime, BaseModel, Field
@@ -17,6 +17,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from .. import db
 from ..bookings import MAX_NAME, MAX_NOTES, Booking, BookingError, BookingService, NoTableError
 from ..calls import CallLog
+from ..measure import TurnLog
 from ..restaurant import Restaurant
 from ..settings import Settings, get_settings
 from .auth import StaffAuth
@@ -49,8 +50,13 @@ def _calls(request: Request) -> CallLog:
     return request.app.state.calls
 
 
+def _turns(request: Request) -> TurnLog:
+    return request.app.state.turns
+
+
 Bookings = Annotated[BookingService, Depends(_bookings)]
 Calls = Annotated[CallLog, Depends(_calls)]
+Turns = Annotated[TurnLog, Depends(_turns)]
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -68,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.pool = pool
             app.state.bookings = BookingService(pool, restaurant)
             app.state.calls = CallLog(pool)
+            app.state.turns = TurnLog(pool)
             app.state.feed = feed
             await feed.start()
             yield
@@ -168,6 +175,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @staff.get("/calls")
     async def recent_calls(log: Calls) -> list[dict[str, Any]]:
         return [asdict(call) for call in await log.recent()]
+
+    @staff.get("/benchmark")
+    async def benchmark(
+        log: Turns, days: Annotated[int | None, Query(ge=1, le=3650)] = None
+    ) -> dict[str, Any]:
+        """The time of every answer, and the models that .env names now."""
+        return {
+            "in_use": {
+                "stt": settings.stt_model,
+                "llm": settings.llm_model,
+                "llm_fallback": settings.llm_fallback_model,
+                "tts": settings.tts_model,
+            },
+            "timezone": restaurant.timezone,
+            "turns": await log.recent(days=days),
+        }
 
     @staff.get("/messages")
     async def messages(log: Calls) -> list[dict[str, Any]]:

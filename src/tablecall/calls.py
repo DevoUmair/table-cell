@@ -24,6 +24,10 @@ class Call:
     ended_at: datetime | None
     outcome: str
     median_delay: float | None
+    # The models that answered. Empty while the call lasts, and when nobody said anything.
+    stt_model: str | None
+    llm_models: list[str] | None
+    tts_model: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +40,6 @@ class StaffMessage:
     done_at: datetime | None
 
 
-_CALL_COLUMNS = ", ".join(Call.__dataclass_fields__)
 _MESSAGE_COLUMNS = ", ".join(StaffMessage.__dataclass_fields__)
 
 
@@ -92,7 +95,18 @@ class CallLog:
 
     async def recent(self, limit: int = 30) -> list[Call]:
         rows = await self._pool.fetch(
-            f"SELECT {_CALL_COLUMNS} FROM calls ORDER BY started_at DESC LIMIT $1", limit
+            """
+            SELECT id, caller_phone, channel, started_at, ended_at, outcome, median_delay,
+                   stt_model, llm_models, tts_model
+            FROM (SELECT * FROM calls ORDER BY started_at DESC LIMIT $1) AS call
+            CROSS JOIN LATERAL (
+                SELECT max(stt_model) AS stt_model, max(tts_model) AS tts_model,
+                       array_agg(DISTINCT llm_model) FILTER (WHERE llm_model <> '') AS llm_models
+                FROM turns WHERE call_id = call.id
+            ) AS used
+            ORDER BY started_at DESC
+            """,
+            limit,
         )
         return [Call(**row) for row in rows]
 

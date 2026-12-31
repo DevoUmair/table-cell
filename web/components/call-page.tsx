@@ -32,6 +32,22 @@ export function CallPage() {
       <header className={styles.header}>
         <strong>{about?.name}</strong>
         <span>{about?.address}</span>
+        {call.models && (
+          <dl className={styles.models} aria-label="Models of this call">
+            <div>
+              <dt>STT</dt>
+              <dd>{call.models.stt}</dd>
+            </div>
+            <div>
+              <dt>LLM</dt>
+              <dd>{call.models.llm}</dd>
+            </div>
+            <div>
+              <dt>TTS</dt>
+              <dd>{call.models.tts}</dd>
+            </div>
+          </dl>
+        )}
       </header>
 
       <main className={styles.main}>

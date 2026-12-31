@@ -42,7 +42,7 @@ async def pool(restaurant):
     except (OSError, asyncpg.PostgresError) as error:
         pytest.exit(f"tests need PostgreSQL at TEST_DATABASE_URL ({error})")
     await db.prepare(pool, restaurant)
-    await pool.execute("TRUNCATE bookings, staff_messages, calls, dining_tables CASCADE")
+    await pool.execute("TRUNCATE bookings, staff_messages, calls, dining_tables, turns CASCADE")
     await db.prepare(pool, restaurant)
     yield pool
     await pool.close()

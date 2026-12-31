@@ -59,6 +59,32 @@ CREATE TABLE IF NOT EXISTS staff_messages (
     done_at    timestamptz
 );
 
+-- How long each part of an answer took. See measure.py for what the columns mean.
+CREATE TABLE IF NOT EXISTS turns (
+    id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source       text NOT NULL CHECK (source IN ('call', 'benchmark')),
+    call_id      text REFERENCES calls (id),
+    at           timestamptz NOT NULL,
+    stt_model    text NOT NULL,
+    llm_model    text NOT NULL,
+    tts_model    text NOT NULL,
+    words_after  double precision,
+    turn_after   double precision,
+    answer_after double precision,
+    stt_time     double precision,
+    stt_sound    double precision,
+    word_errors  double precision,
+    ttft         double precision,
+    llm_time     double precision,
+    tokens_in    int,
+    tokens_out   int,
+    ttfa         double precision,
+    tts_time     double precision,
+    tts_sound    double precision
+);
+CREATE INDEX IF NOT EXISTS turns_at ON turns (at DESC);
+CREATE INDEX IF NOT EXISTS turns_call ON turns (call_id);
+
 -- Tells the staff page that something changed. It carries no personal data.
 CREATE OR REPLACE FUNCTION notify_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

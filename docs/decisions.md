@@ -41,8 +41,18 @@ everyone together, so one person can use up the calls of the others.
 six-digit code with three tries. A phone number can be faked, so this protects a dinner table, not
 something more valuable.
 
-**TinyASR hears, on the CPU.** It needs no key and no GPU, and no sound goes to a speech service. It makes mistakes, above all with names and numbers, which
-is why every detail is read back.
+**TinyASR hears, on the CPU.** It needs no key and no GPU, and no sound goes to a speech service. It
+makes mistakes, above all with names and numbers, which is why every detail is read back.
+
+**Whisper is one line away.** `STT_MODEL=whisper-base.en` made far fewer mistakes in the benchmark, also
+on the CPU. TinyASR listens while the guest talks, but Whisper needs a finished sentence and starts after
+the pause, so the guest waits longer. Whisper at Groq is quicker, but the sound of the calls
+leaves your server.
+
+**Benchmark runs use the same session as real calls.** Both are built by `build_session` in
+[worker.py](../src/tablecall/agent/worker.py), so the numbers belong to what a guest gets. Only the
+recorded guest, the loudspeaker and the saving of bookings are replaced. An answer keeps its times and
+model names in the table `turns`, and nothing that was said.
 
 **A pause ends the guest's turn.** After about 1.15 seconds of silence the agent answers. TinyASR can
 decide this itself, but in test calls it waited 3 seconds after half of the short answers. If guests
@@ -54,7 +64,7 @@ LiveKit is [pocket_tts.py](../src/tablecall/agent/pocket_tts.py), about 100 line
 tokenizers 1.0.
 
 **Kokoro is the second choice.** Run [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), set
-`TTS_PROVIDER=kokoro` and `KOKORO_URL`, and restart the agent.
+`TTS_MODEL=kokoro` and `KOKORO_URL`, and restart the agent.
 
 **Gemini thinks, and Groq stands by.** Gemini 3.5 Flash-Lite is the main model. When it fails or its
 quota is used up, gpt-oss-120b on Groq takes over, also in the middle of a call.

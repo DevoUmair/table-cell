@@ -1,5 +1,7 @@
 # Tablecell
 
+[![CI/CD](https://github.com/DevoUmair/table-cell/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/DevoUmair/table-cell/actions/workflows/ci-cd.yml)
+
 A voice agent that books restaurant tables. A guest calls from a web page or by phone and talks to
 it, and the booking appears on the staff page while they are still on the line.
 
@@ -7,12 +9,13 @@ it, and the booking appears on the staff page while they are still on the line.
 
 Speech recognition and the voice both run on an ordinary CPU, with open models:
 [TinyASR](https://github.com/dkaraush/tinyasr) from Telegram's team hears, and
-[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) from Kyutai speaks. Google Gemini does the
-thinking, and Groq takes over when Gemini fails.
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) from Kyutai speaks. OpenAI's Whisper can do
+the hearing instead, with one line in the settings. Google Gemini does the thinking, and Groq takes
+over when Gemini fails.
 
 **Contents:** [What it does](#what-it-does) · [Screenshots](#screenshots) ·
 [How it works](#how-it-works) · [Run it on your computer](#run-it-on-your-computer) ·
-[Deploy it](#deploy-it) · [Settings](#settings) · [Work on the code](#work-on-the-code) ·
+[Deploy it](#deploy-it) · [Settings](#settings) · [Benchmark](#benchmark) · [Work on the code](#work-on-the-code) ·
 [Limits](#limits)
 
 ## What it does
@@ -26,6 +29,7 @@ thinking, and Groq takes over when Gemini fails.
 - Lets the guest interrupt, asks if they are still there, and ends calls that run too long.
 - Lets guests call from a web page that shows the conversation, without an account.
 - Shows the day by table on a staff page that updates by itself, behind a password.
+- Times every answer, and compares the models on a benchmark page.
 - Limits calls per caller and per day, to protect free minutes.
 
 ## Screenshots
@@ -47,7 +51,7 @@ flowchart LR
     guest([Guest's browser<br>or phone]) <--> livekit[LiveKit<br>carries the call]
     livekit <--> agent
     subgraph server [Your server]
-        agent[Agent<br>TinyASR hears] --> tts[Pocket TTS<br>speaks]
+        agent[Agent<br>TinyASR or Whisper hears] --> tts[Pocket TTS<br>speaks]
         agent --> rules[Booking rules]
         rules --> db[(PostgreSQL)]
         page[Staff page] --> api[API] --> rules
@@ -115,7 +119,7 @@ npm install
 npm run dev
 ```
 
-On Windows, `start.bat` does steps 3 and 5 for you, in four windows.
+On Windows, `start.bat` does steps 3 and 5 for you, and opens the page for your phone too.
 
 **6. Open the pages**
 
@@ -123,6 +127,19 @@ On Windows, `start.bat` does steps 3 and 5 for you, in four windows.
 | --- | --- |
 | <http://localhost:3000> | Guests: press **Start call** and talk |
 | <http://localhost:3000/staff> | Staff: sign in with the `STAFF_PASSWORD` from `.env` |
+| <http://localhost:3000/benchmark> | You: how fast each model answers. The same password. |
+
+**On your phone.** Phones allow the microphone only on HTTPS, so `http://` and the address of your
+computer is not enough. With the page running, start this in `web/`, and open the `https://` address
+that it prints on a phone on the same Wi-Fi:
+
+```
+npm run phone
+```
+
+The phone warns about the certificate, because your computer made it. Choose **Advanced**, then
+**Proceed**. Away from your Wi-Fi, forward port 3000 in the **Ports** panel of VS Code instead, and keep
+it **Private**.
 
 The first start downloads the speech models. Have about 8 GB of memory, and close heavy programs.
 `uv run python scripts/seed_demo.py` fills the staff page with made-up bookings.
@@ -144,6 +161,9 @@ docker compose exec api tablecall check
 
 Guests then use `https://your-domain`, and staff use `https://your-domain/staff`.
 
+GitHub Actions tests every change, and can put it on the server when all tests pass.
+[Connect it once](docs/aws.md#6-deploy-from-github), without an SSH key or an AWS key in GitHub.
+
 - [Deploying it on a server](docs/aws.md): every step on AWS EC2, with ports, HTTPS, updates, backups
   and a list of problems and their causes
 - [Connecting a phone number](docs/phone.md): real calls through LiveKit or Twilio
@@ -162,6 +182,8 @@ opening hours and the facts that the agent may tell. Everything else is in `.env
 | --- | --- | --- |
 | `LLM_MODEL`, `LLM_BASE_URL` | Gemini 3.5 Flash-Lite | The main model. Any OpenAI-compatible service with tool calling works. |
 | `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_BASE_URL` | gpt-oss-120b on Groq | Takes over when the first model fails, also in the middle of a call. Empty: no second model. |
+| `STT_MODEL` | `tinyasr` | What hears the guest: `tinyasr`, `whisper-tiny.en`, `whisper-base.en`, `whisper-small.en`, or `groq/whisper-large-v3-turbo`, which sends the sound of the calls to Groq. |
+| `TTS_MODEL` | `pocket-tts` | The voice: `pocket-tts`, or `kokoro` with [its own server](docs/decisions.md). |
 | `MAX_BROWSER_CALLS_PER_DAY` | 60 | Calls from the web page. 0 turns the page off. |
 | `MAX_CALLS_PER_DAY` | 60 | Calls by phone |
 | `MAX_CALLS_AT_ONCE` | 2 | More calls need a larger server |
@@ -172,6 +194,33 @@ opening hours and the facts that the agent may tell. Everything else is in `.env
 Restart the API and the agent after a change. The questions of a booking, their order and their words
 are one list in [booking_flow.py](src/tablecall/agent/booking_flow.py).
 
+## Benchmark
+
+![The benchmark page: the models in use, the time of a full answer, and one bar for each combination of models that shows where the time goes](docs/screenshots/benchmark.png)
+
+The page `/benchmark` shows how long a guest waits, and which part takes the time: speech recognition
+(STT), the first word of the language model (TTFT), the first sound of the voice (TTFA), and the full
+answer. It counts wrong words, names the models of every answer, and exports a CSV file. Real calls are
+timed too, on a tab of their own. Only times and model names are stored, never what was said.
+
+To compare models, keep the voice running and start:
+
+```
+uv run tablecall benchmark --stt tinyasr whisper-base.en
+```
+
+A recorded guest then says seven sentences to the real agent. No booking is saved. A run takes one to
+two minutes for each combination and uses about ten requests of your model quota.
+
+| Option | What it does |
+| --- | --- |
+| `--stt`, `--tts` | One or more values of `STT_MODEL` and `TTS_MODEL`. Without them: the ones in `.env`. |
+| `--llm main fallback` | Tests the two language models apart from each other |
+| `--repeat 3` | Runs everything three times, for steadier numbers |
+| `--pause 20` | Waits before each sentence, for a model with a small limit per minute |
+
+Close heavy programs first. They slow down everything that runs on your computer.
+
 ## Work on the code
 
 The command, the Python package and the database are named `tablecall`, an earlier name.
@@ -181,9 +230,11 @@ The command, the Python package and the database are named `tablecall`, an earli
 | `src/tablecall/bookings.py` | The booking rules |
 | `src/tablecall/schema.sql` | The database, with the rule against double bookings |
 | `src/tablecall/agent/` | The call: questions, tools, instructions, voice, limits |
-| `src/tablecall/api/` | The API behind both web pages |
-| `web/` | The call page and the staff page (Next.js) |
-| `deploy/` | Server setup, the voice image, and your own LiveKit and SIP servers |
+| `src/tablecall/benchmark/` | The recorded guest, and the count of wrong words |
+| `src/tablecall/api/` | The API behind the web pages |
+| `web/` | The call page, the staff page and the benchmark page (Next.js) |
+| `.github/workflows/` | The tests and the deployment on GitHub |
+| `deploy/` | Server setup, the update script, the voice image, and your own LiveKit and SIP servers |
 | `evals/` | Checks with a real model and real speech |
 
 ### Tests
@@ -220,6 +271,21 @@ On a 4-core cloud machine without a GPU, on 31 December 2026, with a synthetic v
 A real model adds its own thinking time. TinyASR misheard "half past seven" as "3:30" and "Nimal
 Perera" as "Naimo Pereira", so the read-back matters.
 
+**TinyASR and Whisper**, with `tablecall benchmark` on a laptop with 4 cores (Intel i5-10210U), on
+1 January 2027. The guest is a synthetic voice, and each round has seven sentences. Gemini 3.5
+Flash-Lite and Pocket TTS did the rest.
+
+| `STT_MODEL` | Words heard wrong | Full answer, round 1 | Full answer, round 2 |
+| --- | --- | --- | --- |
+| `tinyasr` | 20% | 2.1 s | 4.0 s |
+| `whisper-tiny.en` | 10% | 4.4 s | 3.1 s |
+| `whisper-base.en` | 3% | 3.5 s | 3.8 s |
+| `groq/whisper-large-v3-turbo` | 8% | 2.7 s | 2.9 s |
+
+The wrong words were the same in both rounds. The times were not: other programs used the computer
+too, and Gemini needed between 0.6 and 4 seconds for its first word. That moves the full answer more
+than the choice of speech recognition does.
+
 **Choose a capable model.** Qwen3 4B, a small model that runs on a laptop, often forgot to use the
 tools and passed 4 of 10 conversations. When it failed, it saved nothing wrong. Run
 `evals.conversations` with your own keys before you trust a model with guests.
@@ -232,13 +298,16 @@ tools and passed 4 of 10 conversations. When it failed, it saved nothing wrong. 
 - A caller's number can be faked, so it is not strong proof of who is calling.
 - Free model plans are small. On 1 January 2027, Gemini 3.5 Flash-Lite stopped at 15 requests a
   minute, which is enough for one call at a time. gpt-oss-120b on Groq stopped at 10 requests and
-  8,000 tokens a minute, which is about four answers.
+  8,000 tokens a minute, which is about four answers, and at 100 requests a day.
 
 ## Credits
 
 [LiveKit Agents](https://github.com/livekit/agents) (Apache 2.0),
 [livekit-plugins-tinyasr](https://github.com/jaffarjawed/livekit-plugins-tinyasr) (MIT), TinyASR
-(Apache 2.0), Pocket TTS (code MIT, model CC BY 4.0). The voice is "alba", acted by
-Alba MacKenna, from [Kyutai's voices](https://huggingface.co/kyutai/tts-voices) (CC BY 4.0).
+(Apache 2.0), [Whisper](https://github.com/openai/whisper) and
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT), Pocket TTS (code MIT, model CC BY
+4.0). The voice is "alba", acted by Alba MacKenna, from
+[Kyutai's voices](https://huggingface.co/kyutai/tts-voices) (CC BY 4.0). The recorded guest of the
+benchmark was made with Pocket TTS and Kyutai's donated voice "marius".
 
 The code of this project is under the [MIT license](LICENSE).

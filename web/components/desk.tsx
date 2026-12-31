@@ -116,6 +116,9 @@ export function Desk({
         <a className="button" href="/" target="_blank">
           Open call page
         </a>
+        <a className="button" href="/benchmark">
+          Benchmark
+        </a>
         <button
           className="quiet"
           onClick={() => guard(async () => {

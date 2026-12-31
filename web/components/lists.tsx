@@ -66,6 +66,9 @@ export function CallList({ calls, timezone }: { calls: Call[]; timezone: string 
                 <th className="number" title="Middle wait between the caller's words and the answer">
                   Wait
                 </th>
+                <th className="model" title="Speech recognition">STT</th>
+                <th title="Language model">LLM</th>
+                <th title="Voice">TTS</th>
               </tr>
             </thead>
             <tbody>
@@ -80,6 +83,9 @@ export function CallList({ calls, timezone }: { calls: Call[]; timezone: string 
                   <td className="number">
                     {call.median_delay === null ? "" : `${call.median_delay.toFixed(1)} s`}
                   </td>
+                  <td className="model">{call.stt_model}</td>
+                  <td>{call.llm_models?.join(", ")}</td>
+                  <td>{call.tts_model}</td>
                 </tr>
               ))}
             </tbody>
