@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ from livekit import rtc
 from livekit.agents import APIError, tts
 from livekit.plugins import silero
 
-from tablecall.agent import whisper
+from tablecall.agent import whisper, worker
 from tablecall.agent.state import CallState
 from tablecall.agent.worker import build_session
 from tablecall.benchmark.fake_call import NoAnswer, NoMessages, OnlyLooking, play
@@ -173,6 +174,25 @@ async def test_a_benchmark_cannot_save_a_booking(pool, restaurant, at):
         with pytest.raises(RuntimeError, match="does not save"):
             await attempt
     assert await pool.fetchval("SELECT count(*) FROM bookings") == 0
+
+
+async def test_the_call_page_hears_which_models_answer():
+    shown = {}
+
+    async def set_attributes(changes):
+        shown.update(changes)
+
+    room = SimpleNamespace(local_participant=SimpleNamespace(set_attributes=set_attributes))
+    session, stopwatch = rtc.EventEmitter(), SimpleNamespace(turns=[])
+    await worker._show_models(room, session, stopwatch)
+    chosen = worker.settings
+    assert shown == {"stt": chosen.stt_model, "llm": chosen.llm_model, "tts": chosen.tts_model}
+
+    # The second model takes over in the middle of the call.
+    stopwatch.turns.append(answer(llm_model="second"))
+    session.emit("agent_state_changed", SimpleNamespace(new_state="listening"))
+    await asyncio.sleep(0)
+    assert shown["llm"] == "second" and shown["stt"] == chosen.stt_model
 
 
 def answer(*, days_ago: float = 0, **changes) -> Turn:

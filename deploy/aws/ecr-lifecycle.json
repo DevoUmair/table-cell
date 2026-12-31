@@ -1,0 +1,37 @@
+{
+  "rules": [
+    {
+      "rulePriority": 1,
+      "description": "Keep the five newest images of the API and the agent",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": ["app-"],
+        "countType": "imageCountMoreThan",
+        "countNumber": 5
+      },
+      "action": { "type": "expire" }
+    },
+    {
+      "rulePriority": 2,
+      "description": "Keep the five newest images of the web pages",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": ["web-"],
+        "countType": "imageCountMoreThan",
+        "countNumber": 5
+      },
+      "action": { "type": "expire" }
+    },
+    {
+      "rulePriority": 3,
+      "description": "Delete images that lost their name",
+      "selection": {
+        "tagStatus": "untagged",
+        "countType": "sinceImagePushed",
+        "countUnit": "days",
+        "countNumber": 1
+      },
+      "action": { "type": "expire" }
+    }
+  ]
+}

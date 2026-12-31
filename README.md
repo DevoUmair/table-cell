@@ -29,6 +29,7 @@ over when Gemini fails.
 - Lets the guest interrupt, asks if they are still there, and ends calls that run too long.
 - Lets guests call from a web page that shows the conversation, without an account.
 - Shows the day by table on a staff page that updates by itself, behind a password.
+- Names the speech, language and voice model of every call, on the call page and the staff page.
 - Times every answer, and compares the models on a benchmark page.
 - Limits calls per caller and per day, to protect free minutes.
 
@@ -150,6 +151,13 @@ One Ubuntu server with Docker runs everything: the web pages, the API, the agent
 database. It needs about 4 virtual cores and 8 GB of memory, and a domain name for HTTPS. Hosts for
 static pages, such as GitHub Pages, cannot run the agent.
 
+GitHub Actions does the work. Every push to `main` runs the tests, stores the Docker images in Amazon
+ECR, and starts them on the server. A version that does not start is replaced by the one before it.
+[Connect AWS and GitHub once](docs/aws.md#4-deploy-from-github): your keys become secrets on GitHub, and a
+small program on the server waits for new versions.
+
+Without GitHub, build and start it on the server yourself:
+
 ```
 git clone https://github.com/DevoUmair/table-cell.git tablecell && cd tablecell
 sudo bash deploy/aws/setup.sh            # installs Docker; then sign out and in again
@@ -160,9 +168,6 @@ docker compose exec api tablecall check
 ```
 
 Guests then use `https://your-domain`, and staff use `https://your-domain/staff`.
-
-GitHub Actions tests every change, and can put it on the server when all tests pass.
-[Connect it once](docs/aws.md#6-deploy-from-github), without an SSH key or an AWS key in GitHub.
 
 - [Deploying it on a server](docs/aws.md): every step on AWS EC2, with ports, HTTPS, updates, backups
   and a list of problems and their causes
@@ -233,8 +238,8 @@ The command, the Python package and the database are named `tablecall`, an earli
 | `src/tablecall/benchmark/` | The recorded guest, and the count of wrong words |
 | `src/tablecall/api/` | The API behind the web pages |
 | `web/` | The call page, the staff page and the benchmark page (Next.js) |
-| `.github/workflows/` | The tests and the deployment on GitHub |
-| `deploy/` | Server setup, the update script, the voice image, and your own LiveKit and SIP servers |
+| `.github/workflows/` | The tests, the Docker images and the deployment on GitHub |
+| `deploy/` | Server setup, the settings from GitHub, the voice image, and your own LiveKit and SIP servers |
 | `evals/` | Checks with a real model and real speech |
 
 ### Tests

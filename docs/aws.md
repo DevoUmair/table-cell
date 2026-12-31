@@ -47,7 +47,163 @@ With LiveKit Cloud, the agent only makes outgoing connections, so it needs no op
 Add an **A record** for a name such as `book.example.com` that points at the server's public address.
 Do this before the first start, because the certificate is requested then.
 
-## 4. The software
+If you have no domain, a free name from [DuckDNS](https://www.duckdns.org) works too.
+
+## 4. Deploy from GitHub
+
+[ci-cd.yml](../.github/workflows/ci-cd.yml) has three parts. A pull request runs only the first one.
+
+| Part | Runs on | What it does |
+| --- | --- | --- |
+| Continuous Integration | GitHub | Tests the Python code, the web pages and the Docker files |
+| Continuous Delivery | GitHub | Builds the images and stores them in Amazon ECR, named after the commit |
+| Continuous Deployment | Your server `table-cell-ec2` | Gets the images, saves the database, starts the new version, checks it, and goes back to the old version if it fails |
+
+You connect the two once, in five steps.
+
+### Amazon ECR and a key for GitHub
+
+Open **CloudShell** in the AWS console, in the region of the server:
+
+```
+aws ecr create-repository --repository-name table-cell
+
+# Deletes old images by itself. The five newest stay.
+curl -fsSLO https://raw.githubusercontent.com/DevoUmair/table-cell/main/deploy/aws/ecr-lifecycle.json
+aws ecr put-lifecycle-policy --repository-name table-cell --lifecycle-policy-text file://ecr-lifecycle.json
+
+# A user that can only store and get images
+aws iam create-user --user-name table-cell-github
+aws iam attach-user-policy --user-name table-cell-github \
+  --policy-arn arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPowerUser
+aws iam create-access-key --user-name table-cell-github
+```
+
+The last command shows the key once. You need it in the next step.
+
+### The secrets
+
+In the GitHub repository, open **Settings > Environments**, and make an environment named `production`.
+Under **Deployment branches and tags**, allow only `main`. Then add these **environment secrets**:
+
+| Secret | Value |
+| --- | --- |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The key from CloudShell |
+| `AWS_REGION` | The region of the server, such as `ap-south-1` |
+| `ECR_REPOSITORY_NAME` | `table-cell` |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | From LiveKit Cloud |
+| `LLM_API_KEY` | The Gemini key |
+| `STAFF_PASSWORD` | The password of the staff page |
+| `SESSION_SECRET` | A random text with 32 characters or more |
+| `POSTGRES_PASSWORD` | A random text with only letters, numbers, `-`, `_` and `.` |
+| `SITE_ADDRESS` | The domain name, such as `book.example.com`. It turns on HTTPS. |
+
+These are optional: `LLM_FALLBACK_API_KEY` (the Groq key), `STT_API_KEY` and `STAFF_PHONE`.
+`python3 scripts/make_env.py` makes good random texts, if you have no `.env` yet.
+
+Every other line of [.env.example](../.env.example) can be an **environment variable** on the same page,
+for example `STT_MODEL` with the value `whisper-base.en`. Variables are visible in the public log.
+
+**Do not change `POSTGRES_PASSWORD` after the first deployment.** The database keeps the first one, so
+the next version could not sign in.
+
+### Docker on the server
+
+```
+curl -fsSLO https://raw.githubusercontent.com/DevoUmair/table-cell/main/deploy/aws/setup.sh
+sudo bash setup.sh
+```
+
+### Protect the server
+
+> [!WARNING]
+> This repository is public. The next step connects your server to it. Without this step, a stranger's
+> pull request could then run its own commands on your server, where your keys are. GitHub therefore
+> advises against such a connection for a public repository.
+
+Do one of these:
+
+- make the repository private, which is the safest, or
+- open **Settings > Actions > General > Approval for running fork pull request workflows from
+  contributors**, and choose the option that asks for **all external contributors**. Then never approve
+  a pull request that changes `.github/` or that you have not read.
+
+### The runner on the server
+
+The runner is a small program that waits for work from GitHub, so GitHub needs no SSH key and no open
+port. In the repository, open **Settings > Actions > Runners > New self-hosted runner**, and choose
+**Linux** and **x64**. On the server, run the commands under **Download**, and then these, with the token
+from that page:
+
+```
+./config.sh --url https://github.com/DevoUmair/table-cell --unattended --labels table-cell-ec2 --token <token>
+sudo ./svc.sh install && sudo ./svc.sh start
+```
+
+The page **Runners** then shows it as **Idle**. It starts again by itself after a restart.
+
+### The first deployment
+
+Press **Actions > CI/CD > Run workflow**. The first one takes the longest, because it builds the voice
+and the server downloads the speech models. After that, every push to `main` deploys by itself, except
+one that changes only `docs/` or `README.md`.
+
+- A missing secret stops the run with its name, before anything changes on the server.
+- After a change of a secret or a variable, press **Run workflow** again.
+- The last step but one tests your keys and the web address. It warns, and does not go back, because an
+  older version would have the same problem.
+- The log is public, like the repository. It shows no keys and nothing about calls. When a version does
+  not start, its messages are on the server, in `~/tablecell-live/failed.log`.
+
+## 5. Check it
+
+On the server:
+
+```
+cd ~/tablecell-live
+docker compose ps                         # every service is "running" or "healthy"
+docker compose exec api tablecall check   # tests the keys, the database, the voice and both models
+```
+
+| Page | For |
+| --- | --- |
+| `https://book.example.com` | Guests. Press **Start call** and book a table. |
+| `https://book.example.com/staff` | Staff. The password is `STAFF_PASSWORD`. |
+| `https://book.example.com/benchmark` | You. How fast the agent answers, with the same password. |
+
+To measure this server, while nobody is calling:
+
+```
+docker compose exec agent tablecall benchmark --stt tinyasr whisper-base.en
+```
+
+Anyone can open the first page, and each call uses your LiveKit minutes and your model quota. Look at
+`MAX_BROWSER_CALLS_PER_DAY` before you share the address. 0 turns the page off.
+
+To answer a real phone number, go on with [phone.md](phone.md).
+
+## 6. Looking after it
+
+```
+cd ~/tablecell-live
+docker compose logs --since 1h agent      # what the agent did
+docker compose exec -T db pg_dump -U tablecall tablecall > backup.sql
+docker compose restart agent              # starts one part again
+docker compose down                       # stops everything and keeps the bookings
+docker compose up -d                      # starts it again
+```
+
+`docker compose down -v` also deletes the database, with every booking.
+
+Each deployment first saves the database in `~/tablecell-live/backups`. The newest seven files stay.
+They are on the same disk, so copy one to another place from time to time. A deployment that goes back
+to the old version does not turn the database back.
+
+The deployment writes `.env` from the values on GitHub, so change settings there and not on the server.
+
+## 7. Without GitHub
+
+You can also build and start everything on the server itself. Do not mix the two ways on one server.
 
 ```
 git clone https://github.com/DevoUmair/table-cell.git tablecell && cd tablecell
@@ -79,104 +235,13 @@ Then start everything:
 
 ```
 docker compose up -d --build
-docker compose logs -f agent        # wait until it says that the worker is registered
+docker compose ps                   # wait until every service is healthy or running
 ```
 
 The first start downloads the speech models and takes a few minutes.
 
-## 5. Check it
-
-```
-docker compose ps                         # every service is "running" or "healthy"
-docker compose exec api tablecall check   # tests the keys, the database, the voice and both models
-```
-
-| Page | For |
-| --- | --- |
-| `https://book.example.com` | Guests. Press **Start call** and book a table. |
-| `https://book.example.com/staff` | Staff. The password is `STAFF_PASSWORD` in `.env`. |
-| `https://book.example.com/benchmark` | You. How fast the agent answers, with the same password. |
-
-To measure this server, while nobody is calling:
-
-```
-docker compose exec agent tablecall benchmark --stt tinyasr whisper-base.en
-```
-
-Anyone can open the first page, and each call uses your LiveKit minutes and your model quota. Look at
-`MAX_BROWSER_CALLS_PER_DAY` in `.env` before you share the address. 0 turns the page off.
-
-To answer a real phone number, go on with [phone.md](phone.md).
-
-## 6. Deploy from GitHub
-
-[ci-cd.yml](../.github/workflows/ci-cd.yml) tests every change. When a change on `main` passes, it puts
-that commit on the instance named `table-cell-ec2`. GitHub asks AWS Systems Manager to run
-[deploy.sh](../deploy/aws/deploy.sh) there, so it needs no SSH key, no open port 22 and no AWS key.
-
-You connect the two once. Open **CloudShell** in the AWS console, in the region of the instance:
-
-```
-git clone https://github.com/DevoUmair/table-cell.git && cd table-cell
-
-# Makes two roles: one for GitHub, one for the server
-aws cloudformation deploy --stack-name tablecell-deploy --capabilities CAPABILITY_IAM \
-  --template-file deploy/aws/github.yml
-
-# Gives the second role to the server
-id=$(aws ec2 describe-instances --filters Name=tag:Name,Values=table-cell-ec2 \
-  Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId' --output text)
-aws ec2 associate-iam-instance-profile --instance-id $id --iam-instance-profile Name=$(aws \
-  cloudformation describe-stacks --stack-name tablecell-deploy \
-  --query "Stacks[0].Outputs[?OutputKey=='ServerProfile'].OutputValue" --output text)
-aws ec2 reboot-instances --instance-ids $id
-
-# Shows the two values for GitHub
-aws cloudformation describe-stacks --stack-name tablecell-deploy \
-  --query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output table
-```
-
-Then open **Settings > Secrets and variables > Actions** in the GitHub repository, and add:
-
-| Kind | Name | Value |
-| --- | --- | --- |
-| Secret | `AWS_ROLE_ARN` | The value of `Role` |
-| Variable | `AWS_REGION` | The value of `Region`. Without this variable, GitHub only tests. |
-
-Start the first deployment with **Actions > CI/CD > Run workflow**. On a new server it installs Docker,
-gets the code, writes `.env` and stops, because only you have the keys. Fill in `.env` as in step 4, and
-run the workflow again.
-
-Each deployment then does this:
-
-1. It saves the database in `/var/backups/tablecell`. The newest seven files stay.
-2. It gets the commit and builds it, while the old version goes on running.
-3. It starts the new version and waits until every health check passes. A call in progress may finish.
-4. When the new version does not build or start, it goes back to the old one, and the run on GitHub
-   turns red. The database is not turned back.
-
-- The server must be running. If it was stopped, start it and press **Run workflow**.
-- Files that you edited on the server stay. If a commit changes the same file, the deployment stops and
-  changes nothing.
-- `.env` stays on the server and never goes to GitHub. After a change in it, press **Run workflow**.
-- The log is public, like the repository. It shows no keys and nothing about calls.
-- If `aws iam list-open-id-connect-providers` already shows `token.actions.githubusercontent.com` before
-  you start, your account knows GitHub. Then add `--parameter-overrides ExistingProvider=<that ARN>` to
-  the `deploy` command.
-- `IncorrectState` in CloudShell means that the instance has a role. Add the policy
-  `AmazonSSMManagedInstanceCore` to that role instead.
-
-## 7. Looking after it
-
-```
-docker compose logs --since 1h agent      # what the agent did
-docker compose exec -T db pg_dump -U tablecall tablecall > backup.sql
-sudo bash deploy/aws/deploy.sh            # an update by hand, the same way as GitHub does it
-docker compose up -d                      # after a change in .env
-docker compose down                       # stops everything and keeps the bookings
-```
-
-`docker compose down -v` also deletes the database, with every booking.
+For an update: `git pull`, and then `docker compose up -d --build`. After a change in `.env`:
+`docker compose up -d`.
 
 ## When something does not work
 
@@ -188,5 +253,6 @@ docker compose down                       # stops everything and keeps the booki
 | "The assistant is busy with other calls" | `docker compose logs agent`. The agent is not running, or `MAX_CALLS_AT_ONCE` is reached. |
 | The conversation appears, but there is no voice | `docker compose logs tts` |
 | "I have a technical problem" | The model keys or their quota: `docker compose exec api tablecall check` |
-| The deployment says that Systems Manager does not reach the server | The instance needs the role from step 6, and one restart after it got the role |
+| **Continuous Deployment** waits and does not start | The runner. Is the server on? On the page **Runners** it must be **Idle**, with the label `table-cell-ec2`. |
+| The API does not start after a new `POSTGRES_PASSWORD` | Put the first password back, and run the workflow again |
 | The staff page asks for the password again and again | `SECURE_COOKIES=true` works only on an `https://` address |

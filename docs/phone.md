@@ -38,6 +38,8 @@ You need the server from [aws.md](aws.md), with the extra ports open.
    ```
    docker compose -f compose.yml -f deploy/compose.sip.yml up -d --build
    ```
+   If GitHub deploys to this server, set the values of step 1 there instead. Also add the variable
+   `COMPOSE_FILE` with the value `compose.yml:deploy/compose.sip.yml`, and run the workflow.
 3. Register the number. Add `--allow` for each of
    [Twilio's signalling addresses](https://www.twilio.com/docs/sip-trunking/ip-addresses), so that
    nobody else can call your server directly:

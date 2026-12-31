@@ -1,9 +1,10 @@
 # Everything except LiveKit, which carries the calls: `docker compose up -d --build`
+# On the server, .env names the images that GitHub Actions built (.github/workflows/ci-cd.yml).
 name: tablecall
 
 x-app: &app
   build: .
-  image: tablecall-app
+  image: ${IMAGES:-tablecall}:app-${VERSION:-local}
   restart: unless-stopped
   env_file: .env
   environment: &app-environment
@@ -28,6 +29,7 @@ services:
     build:
       context: deploy
       dockerfile: pocket-tts.Dockerfile
+    image: ${IMAGES:-tablecall}:tts-${TTS_VERSION:-local}
     restart: unless-stopped
     volumes: [tts-models:/models]
     healthcheck:
@@ -53,9 +55,15 @@ services:
     depends_on:
       db: { condition: service_healthy }
       tts: { condition: service_healthy }
+    # Healthy means that LiveKit has accepted the agent, so that calls reach it.
+    healthcheck:
+      test: python -c "import urllib.request; urllib.request.urlopen('http://localhost:8081')"
+      interval: 10s
+      start_period: 2m
 
   web:
     build: web
+    image: ${IMAGES:-tablecall}:web-${VERSION:-local}
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     environment:
