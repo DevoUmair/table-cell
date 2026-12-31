@@ -1,0 +1,51 @@
+# Stage 3: your own LiveKit and SIP servers, for a Linux server with a public address.
+# See docs/phone.md. Run from the project folder:
+#   docker compose -f compose.yml -f deploy/compose.sip.yml up -d --build
+services:
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:6379:6379"]
+
+  # Both use the server's own network, because a call needs thousands of UDP ports.
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [redis]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+      LIVEKIT_CONFIG: |
+        port: 7880
+        redis: { address: 127.0.0.1:6379 }
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 50200
+          use_external_ip: true
+
+  sip:
+    image: livekit/sip:v1.30.0
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [livekit]
+    environment:
+      SIP_CONFIG_BODY: |
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ws://127.0.0.1:7880
+        redis: { address: 127.0.0.1:6379 }
+        sip_port: 5060
+        rtp_port: 10000-10200
+        use_external_ip: true
+
+  agent:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      LIVEKIT_URL: ws://host.docker.internal:7880
+
+  # Calls from the browser go through the same HTTPS address.
+  web:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      LIVEKIT_UPSTREAM: host.docker.internal:7880

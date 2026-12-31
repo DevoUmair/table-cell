@@ -1,0 +1,68 @@
+# Everything about the restaurant that is not code.
+# The restaurant is made up. Change this file, then restart the API and the agent.
+
+name = "Cinnamon House"
+address = "12 Lake Road, Kandy"
+timezone = "Asia/Colombo"
+# Used to read phone numbers that callers say without a country code.
+phone_region = "LK"
+
+[booking]
+duration_minutes = 90      # how long a table is held
+slot_minutes = 15          # bookings start at :00, :15, :30 and :45
+min_notice_minutes = 30
+max_days_ahead = 60
+
+# 24-hour local times. A closing time earlier than the opening time means after midnight.
+# Leave a day out to close on that day.
+[hours]
+tuesday = ["12:00", "22:30"]
+wednesday = ["12:00", "22:30"]
+thursday = ["12:00", "22:30"]
+friday = ["12:00", "23:30"]
+saturday = ["12:00", "23:30"]
+sunday = ["12:00", "22:00"]
+
+# Days closed on top of the weekly rest day, as "YYYY-MM-DD".
+[closed]
+dates = ["2027-04-13", "2027-04-14"]
+
+[[tables]]
+name = "T1"
+seats = 2
+area = "Window"
+
+[[tables]]
+name = "T2"
+seats = 2
+area = "Window"
+
+[[tables]]
+name = "T3"
+seats = 4
+area = "Main room"
+
+[[tables]]
+name = "T4"
+seats = 4
+area = "Main room"
+
+[[tables]]
+name = "T5"
+seats = 6
+area = "Main room"
+
+[[tables]]
+name = "T6"
+seats = 8
+area = "Garden"
+
+# The agent may answer questions only from this list. Anything else becomes a message for staff.
+[facts]
+food = "Sri Lankan rice and curry, seafood, and a small Western menu."
+vegetarian = "There are vegetarian and vegan dishes every day."
+halal = "The chicken and beef are halal. The kitchen also serves alcohol."
+allergies = "Staff can explain the ingredients, but the kitchen cannot promise that a dish is free of nuts."
+parking = "There is free parking for ten cars behind the building."
+children = "Children are welcome, and there are three high chairs."
+payment = "Cash and cards are accepted."

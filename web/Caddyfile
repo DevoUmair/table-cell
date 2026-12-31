@@ -1,0 +1,25 @@
+{$SITE_ADDRESS::80} {
+	encode
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+	handle /api/* {
+		reverse_proxy api:8000 {
+			# Send live updates at once.
+			flush_interval -1
+		}
+	}
+	# Only used with your own LiveKit server (deploy/compose.sip.yml), for test calls.
+	handle /rtc* {
+		reverse_proxy {$LIVEKIT_UPSTREAM:localhost:7880}
+	}
+	handle {
+		root * /srv
+		# /staff is the file staff.html.
+		try_files {path} {path}.html
+		file_server
+	}
+}
