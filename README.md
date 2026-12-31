@@ -19,7 +19,9 @@ thinking, and Groq takes over when Gemini fails.
 
 - Books, changes and cancels tables, and offers other times when one is full.
 - Asks one question at a time, in a fixed order: date, time, people, name, phone number, allergies.
-- Reads every detail back, and saves only after the guest has answered.
+- Checks that a table is free before it asks for the name, and once more when it saves. Two guests
+  can never get the same table at the same time.
+- Reads every detail back, and saves only after the guest has agreed.
 - Answers simple questions from a list of facts, and takes a message for everything else.
 - Lets the guest interrupt, asks if they are still there, and ends calls that run too long.
 - Lets guests call from a web page that shows the conversation, without an account.
@@ -188,7 +190,7 @@ The command, the Python package and the database are named `tablecall`, an earli
 
 ```
 uv run pytest                                   # needs a local PostgreSQL, no keys
-uv run python -m evals.conversations            # eleven conversations with your real model
+uv run python -m evals.conversations            # fourteen conversations with your real model
 uv run python -m evals.speech recordings/       # word errors on your own recordings
 cd web && npm run typecheck && npm test         # npm test needs Node.js 22.18 or newer
 ```
@@ -196,8 +198,8 @@ cd web && npm run typecheck && npm test         # npm test needs Node.js 22.18 o
 `pytest` uses a database named `tablecall_test`, with user and password `tablecall`. Set
 `TEST_DATABASE_URL` for another one. It gets emptied.
 
-It covers the booking rules, 20 bookings at the same moment, the API, and whole conversations
-where a scripted model makes mistakes on purpose.
+It covers the booking rules, 20 bookings at the same moment, the API, a database that fails while
+saving, and whole conversations where a scripted model makes mistakes on purpose.
 
 ### Measured so far
 

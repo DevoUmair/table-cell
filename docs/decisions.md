@@ -4,6 +4,10 @@
 rules, and PostgreSQL refuses two bookings that overlap on one table, even when two calls save at
 the same moment. See `no_double_booking` in [schema.sql](../src/tablecall/schema.sql).
 
+**A free table is checked three times.** First as soon as the date, time and people are known, then
+after every further answer, and last while saving. If someone else takes the table in between, the
+guest hears the nearest free times and keeps all other details.
+
 **The code asks the questions of a new booking.** The model only writes down what it heard, with
 `note_details`. [booking_flow.py](../src/tablecall/agent/booking_flow.py) then picks the next question:
 date, time, people, name, phone number, allergies. A closed day or a full time is noticed before the
@@ -17,7 +21,16 @@ and `end_call` works only after the caller has said goodbye or that they need no
 
 **Two steps to save anything.** The first step prepares and `confirm` saves. The code refuses
 `confirm` until the guest has spoken after the details were prepared, so the model cannot agree with
-itself. Changing and cancelling work the same way.
+itself. It also refuses when the guest's answer was a "no". Changing and cancelling work the same way.
+
+**A failed save is never called a booking.** If the database does not answer, the guest hears that
+nothing was saved and is asked whether to try again. The second try first looks whether the first one
+got through, so it does not make a second booking.
+
+**A second booking at the same time is pointed out.** The guest hears it if the call shows their
+number, or if they made the first one in the same call. A number that was only said proves nothing, so
+telling them would tell anyone about someone else's booking. The staff see a remark in the notes
+instead.
 
 **Guests call from `/`, staff sign in at `/staff`.** The call page needs no password, so anyone can
 use up your LiveKit minutes and your model quota with it. `MAX_BROWSER_CALLS_PER_DAY` limits that,

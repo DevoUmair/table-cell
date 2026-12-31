@@ -154,10 +154,10 @@ class BookingService:
         day = self.restaurant.service_day(starts_at)
         free = await self.free_slots(day, party_size, ignore_booking=ignore_booking)
         if starts_at not in free:
-            raise self._full(starts_at, free)
+            raise self.no_table(starts_at, free)
 
     @staticmethod
-    def _full(starts_at: datetime, free: list[datetime]) -> NoTableError:
+    def no_table(starts_at: datetime, free: list[datetime]) -> NoTableError:
         nearest = sorted(sorted(free, key=lambda slot: abs(slot - starts_at))[:3])
         return NoTableError("No table is free at that time.", nearest)
 
@@ -206,7 +206,7 @@ class BookingService:
                 except asyncpg.ExclusionViolationError:
                     continue
         free = await self.free_slots(self.restaurant.service_day(starts_at), party_size)
-        raise self._full(starts_at, free)
+        raise self.no_table(starts_at, free)
 
     async def change(self, booking_id: int, *, starts_at: datetime, party_size: int) -> Booking:
         """Move a booking. The guest keeps the old one if the new time is not free."""
@@ -237,7 +237,7 @@ class BookingService:
         free = await self.free_slots(
             self.restaurant.service_day(starts_at), party_size, ignore_booking=booking_id
         )
-        raise self._full(starts_at, free)
+        raise self.no_table(starts_at, free)
 
     async def cancel(self, booking_id: int) -> Booking:
         async with self._pool.acquire() as connection, connection.transaction():
@@ -261,6 +261,17 @@ class BookingService:
             ORDER BY starts_at LIMIT 5
             """,
             phone,
+        )
+        return [self._booking(row) for row in rows]
+
+    async def saved_in_call(self, call_id: str, starts_at: datetime) -> list[Booking]:
+        rows = await self._pool.fetch(
+            f"""
+            SELECT {_COLUMNS} FROM bookings
+            WHERE call_id = $1 AND starts_at = $2 AND status = 'confirmed' ORDER BY id
+            """,
+            call_id,
+            starts_at,
         )
         return [self._booking(row) for row in rows]
 
@@ -289,6 +300,10 @@ class BookingService:
             *opening,
         )
         return [self._booking(row) for row in rows]
+
+    def overlaps(self, booking: Booking, starts_at: datetime) -> bool:
+        """Whether a table taken at that time would overlap with the booking."""
+        return booking.starts_at < self._ends_at(starts_at) and starts_at < booking.ends_at
 
     # Helpers
 

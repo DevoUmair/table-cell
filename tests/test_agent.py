@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import asyncpg
 import pytest
 from livekit.agents import AgentSession
 from livekit.agents.testing import fake_job_context
@@ -160,9 +161,144 @@ async def test_the_table_goes_to_someone_else_before_the_guest_agrees(call, serv
     await service.create(
         guest_name="Other", phone=None, party_size=8, starts_at=at(2, 19), source="staff"
     )
-    [answer] = await talk.guest("Yes", Call("confirm"), "Sorry, it is full now.")
-    assert "No table is free" in answer and "8:30 PM" in answer
+    await talk.guest("Yes", Call("confirm"))
+    assert talk.heard == (
+        "Sorry. No table is free at that time. The nearest free times that day are 8:30 PM, "
+        "8:45 PM, 9 PM. What time would you like?"
+    )
     assert await saved(pool) == 1 and talk.state.outcome == "no_action"
+
+    # The other details are still there, so the guest only names a new time.
+    await talk.guest("8:30 then", Call("note_details", at="20:30"))
+    assert "a table for 8 people on Saturday, 2 January at 8:30 PM" in talk.heard
+    await talk.guest("Yes", Call("confirm"))
+    assert await saved(pool) == 2 and talk.state.outcome == "booked"
+
+
+async def test_a_change_loses_its_time_before_the_guest_agrees(call, service, at):
+    mine = await service.create(
+        guest_name="Nimal", phone=CALLER, party_size=8, starts_at=at(2, 13), source="staff"
+    )
+    talk = await call()
+    await talk.guest(
+        "Move it to seven",
+        Call("start_change", code=mine.code, day="2027-01-02", at="19:00", party_size=8),
+        "Is that right?",
+    )
+    await service.create(
+        guest_name="Other", phone=None, party_size=8, starts_at=at(2, 19), source="staff"
+    )
+    await talk.guest("Yes", Call("confirm"))
+    assert "No table is free" in talk.heard and "Your old booking has not changed." in talk.heard
+    assert (await service.upcoming_for_code(mine.code)).starts_at == at(2, 13)
+
+
+@pytest.mark.parametrize(
+    ("words", "books"),
+    [
+        ("No. Seven thirty.", False),
+        ("Wait, that\u2019s not right, we are five.", False),
+        ("I'm not sure.", False),
+        ("Yes, that's right.", True),
+        ("No, that's right.", True),
+        ("Yes, no problem.", True),
+        ("Please book it.", True),
+    ],
+)
+async def test_a_no_is_never_taken_as_a_yes(call, pool, words, books):
+    talk = await call()
+    await talk.guest("Book it", Call("note_details", **DETAILS))
+    if books:
+        await talk.guest(words, Call("confirm"))
+    else:
+        [refused] = await talk.guest(words, Call("confirm"), "What should be different?")
+        assert "did not agree" in refused
+        assert await saved(pool) == 0
+        await talk.guest("Sorry, it is fine. Yes.", Call("confirm"))
+    assert await saved(pool) == 1
+
+
+@pytest.mark.parametrize("words", ["No.", "No, that is wrong.", "That\u2019s not quite right."])
+async def test_after_a_bare_no_the_guest_is_asked_what_to_change(call, pool, words):
+    talk = await call()
+    await talk.guest("Book it", Call("note_details", **DETAILS))
+    # What Gemini really did here: it made up a note, or it could save the booking.
+    for mistake in (Call("note_details", notes="correction needed"), Call("confirm")):
+        await talk.guest(words, mistake)
+        assert talk.heard == "Sorry about that. What should I change?"
+    assert await saved(pool) == 0
+
+    await talk.guest("The time, eight", Call("note_details", at="20:00"))
+    assert "at 8 PM, under the name Nimal, with the note: window seat. Is" in talk.heard
+    await talk.guest("Yes", Call("confirm"))
+    assert await saved(pool) == 1
+
+
+async def test_a_guest_who_already_has_a_booking_then_is_told(call, service, pool, at):
+    await service.create(
+        guest_name="Nimal", phone=CALLER, party_size=2, starts_at=at(2, 19), source="phone"
+    )
+    talk = await call()
+    warning = "You already have a booking for 2 people at 7 PM that day. This would be another one."
+    await talk.guest("Tomorrow, 7:30", Call("note_details", day="2027-01-02", at="19:30"))
+    assert talk.heard == f"Saturday, 2 January, 7:30 PM. {warning} {QUESTIONS['party_size']}"
+    # Once is enough.
+    await talk.guest("Four", Call("note_details", party_size=4))
+    assert talk.heard == f"4 people. {QUESTIONS['guest_name']}"
+
+    # A table at another time of the day is nothing to warn about.
+    other = await call()
+    await other.guest("Lunch", Call("note_details", day="2027-01-02", at="12:00"))
+    assert "already" not in other.heard
+
+
+async def test_the_same_booking_twice_in_one_call_is_noticed(call):
+    talk = await call(None, channel="browser")
+    details = DETAILS | {"phone": "0771234567"}
+    await talk.guest("Book it", Call("note_details", **details))
+    await talk.guest("Yes", Call("confirm"))
+    await talk.guest("Yes, book it", Call("note_details", **details))
+    assert "You already have a booking for 4 people at 7:30 PM that day." in talk.heard
+
+
+async def test_a_number_that_was_only_said_tells_nobody_about_its_bookings(call, service, at):
+    first = await service.create(
+        guest_name="Nimal", phone=CALLER, party_size=2, starts_at=at(2, 19), source="phone"
+    )
+    talk = await call(None, channel="browser")
+    await talk.guest("Book it", Call("note_details", **DETAILS, phone="0771234567"))
+    assert "already" not in talk.heard
+    await talk.guest("Yes", Call("confirm"))
+    assert "already" not in talk.heard and first.code not in talk.heard
+    # The staff see it instead.
+    [_, second] = await service.upcoming_for_phone(CALLER)
+    assert second.notes == f"window seat (Same phone number as booking {first.code})"
+
+
+@pytest.mark.parametrize("saved_before_it_broke", [False, True])
+async def test_the_database_fails_while_saving(
+    call, service, pool, monkeypatch, saved_before_it_broke
+):
+    talk = await call()
+    await talk.guest("Book it", Call("note_details", **DETAILS))
+    create = service.create
+
+    async def broken(**details):
+        if saved_before_it_broke:
+            await create(**details)
+        raise asyncpg.ConnectionDoesNotExistError("the connection was closed")
+
+    monkeypatch.setattr(service, "create", broken)
+    await talk.guest("Yes", Call("confirm"))
+    assert talk.heard == (
+        "Sorry, I could not save that because of a technical problem. Shall I try again?"
+    )
+    assert talk.state.outcome == "no_action"
+
+    monkeypatch.setattr(service, "create", create)
+    await talk.guest("Yes", Call("confirm"))
+    assert "Your table is booked" in talk.heard
+    assert await saved(pool) == 1
 
 
 async def test_rules_reach_the_model_as_words(call):
@@ -324,6 +460,13 @@ async def test_a_full_time_is_noticed_before_the_name_is_asked(call, service, at
     assert talk.heard.endswith(QUESTIONS["at"])
     await talk.guest("8:30 then", Call("note_details", at="20:30"))
     assert talk.heard == f"8:30 PM. {QUESTIONS['guest_name']}"
+
+
+async def test_a_day_without_any_free_time_is_noticed_at_once(call, restaurant, monkeypatch, at):
+    monkeypatch.setattr(type(restaurant), "now", lambda _self: at(1, 22, 45))
+    talk = await call()
+    await talk.guest("Tonight", Call("note_details", day="2027-01-01"))
+    assert talk.heard == f"Sorry, we have no table left on that day. {QUESTIONS['day']}"
 
 
 # What the model really said in a test call on 1 January 2027, without waiting for an answer.

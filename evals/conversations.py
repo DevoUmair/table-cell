@@ -4,6 +4,7 @@ A conversation also fails when the agent asks two questions in one turn.
 
     uv run python -m evals.conversations            every case once
     uv run python -m evals.conversations --repeat 3
+    uv run python -m evals.conversations --only full       cases with "full" in their name
 
 It types the guest's words instead of speaking them, so it tests the thinking, not the hearing.
 It uses the model from .env and the database in TEST_DATABASE_URL, which it empties.
@@ -46,6 +47,9 @@ class Case:
     expected: list[tuple[int, int, int]]
     before: tuple[tuple[int, int, int], ...] = ()
     full_at: tuple[int, int] | None = None
+    # Someone else takes the largest table (hour, minute) just before this line of the guest.
+    taken_at: tuple[int, int] | None = None
+    taken_before_line: int = -1
     messages: int = 0
     hidden_number: bool = False
 
@@ -91,6 +95,28 @@ CASES = [
          "Then eight thirty PM is fine.", "No allergies.", "Yes, please book that."],
         [(20, 30, 8)],
         full_at=(19, 0),
+    ),
+    Case(
+        "table is full: someone else takes it just before the yes",
+        ["A table for eight on {day} at seven PM, name Omar.", "No allergies.",
+         "Yes, please book that.", "Then eight thirty PM.", "Yes, that is right."],
+        [(20, 30, 8)],
+        taken_at=(19, 0),
+        taken_before_line=2,
+    ),
+    Case(
+        "says no when it is read back",
+        ["A table for four on {day} at seven PM, name Ruwan. No allergies.", "No requests.",
+         "No, that is wrong.", "The time. It should be eight PM.", "Yes, that is right."],
+        [(20, 0, 4)],
+    ),
+    Case(
+        "already has a booking then, and wants that one changed",
+        ["I'd like a table on {day} at seven PM.",
+         "Oh, I already have one? Then do not make a new one. Make that one four people.",
+         "Yes, that is right.", "Yes, please change it."],
+        [(19, 0, 4)],
+        before=((19, 0, 2),),
     ),
     Case(
         "moves a booking",
@@ -162,7 +188,9 @@ async def run(case: Case, service: BookingService, day: date) -> tuple[bool, dic
     with fake_job_context():
         async with session:
             await session.start(BookingAgent(state))
-            for words in case.guest:
+            for number, words in enumerate(case.guest):
+                if case.taken_at and number == case.taken_before_line:
+                    await book("+94779999999", *case.taken_at, restaurant.largest_table)
                 words = words.replace("{day}", f"{day:%A} {day.day} {day:%B}")
                 spoken.append(f"Guest: {words}")
                 result: RunResult[None] = await session.run(user_input=words)
@@ -197,6 +225,7 @@ async def run(case: Case, service: BookingService, day: date) -> tuple[bool, dic
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--only", default="", help="run the cases with this text in their name")
     parser.add_argument("--pause", type=float, default=0, help="seconds between conversations")
     arguments = parser.parse_args()
     settings = get_settings()
@@ -212,7 +241,7 @@ async def main() -> None:
     pool = await db.connect(url)
     records = []
     try:
-        for case in CASES * arguments.repeat:
+        for case in [case for case in CASES if arguments.only in case.name] * arguments.repeat:
             await db.prepare(pool, restaurant)
             await pool.execute("TRUNCATE bookings, staff_messages, calls CASCADE")
             try:

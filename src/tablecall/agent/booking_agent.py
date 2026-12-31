@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from collections.abc import AsyncIterable, Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable, Sequence
+from dataclasses import replace
 from datetime import date, datetime, time
 from typing import Any
 
+import asyncpg
 from livekit.agents import Agent, ModelSettings, RunContext, ToolError, function_tool, llm
 from livekit.agents.beta.tools import EndCallTool
 
 from ..bookings import MAX_NAME, Booking, BookingError, NoTableError, normalise_phone
 from ..calls import Outcome
 from ..speech import say_code, say_date, say_party, say_phone, say_time
-from .booking_flow import QUESTIONS, BookingDraft, answer, statements, take_back
+from .booking_flow import QUESTIONS, BookingDraft, answer, in_words, statements, take_back
 from .one_question import one_question
 from .prompt import greeting, instructions
 from .state import CallState, PendingAction
+
+logger = logging.getLogger("tablecall.agent")
 
 MAX_WRONG_CODES = 3
 CALL_GOES_ON = "The call goes on. The caller has not said goodbye."
@@ -28,6 +33,25 @@ _FINISHED = re.compile(
     r"\b(that('?s| is) (all|it)|nothing else|no,? thank(s| you)|i('?m| am) (done|finished))\b",
     re.IGNORECASE,
 )
+# "No, that's right" agrees, and "yes, no problem" does too. "No, seven" and "not right" do not.
+_REFUSED = re.compile(
+    r"^\W*(no|nope|nah|wait|stop|hold on)\b"
+    r"|\b(not|isn't) (quite )?(right|correct|yet|sure)\b"
+    r"|\b(wrong|incorrect)\b|\bdon't (book|save|change|cancel|do|know)\b",
+    re.IGNORECASE,
+)
+_AGREED = re.compile(
+    r"(?<!not )(?<!isn't )(?<!quite )"
+    r"\b(yes|yeah|yep|yup|sure|ok|okay|right|correct|fine|good|perfect|go ahead)\b",
+    re.IGNORECASE,
+)
+# A no without a hint of what is wrong, such as "no, that's not right".
+_ONLY_NO = re.compile(
+    r"^\W*(\b(no|nope|nah|wait|stop|hold on|sorry|that|that's|it|it's|is|isn't|not|quite|wrong"
+    r"|right|correct|incorrect)\b\W*)+$",
+    re.IGNORECASE,
+)
+_DATABASE_DOWN = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError)
 
 
 class CarefulEndCall(EndCallTool):
@@ -147,6 +171,9 @@ class BookingAgent(Agent):
         """
         state = ctx.userdata
         restaurant = state.bookings.restaurant
+        if _only_said_no(ctx):
+            # Whatever the model wrote down now, the caller did not say it.
+            return _ask_what_is_wrong(ctx)
         # Everything is read before anything is kept, so a wrong format changes nothing.
         new_day = _parse_day(day) if day and answer(day) else None
         new_at = _parse_time(at) if at and answer(at) else None
@@ -177,25 +204,7 @@ class BookingAgent(Agent):
         if notes is not None:
             draft.add_notes(notes)
         problems |= await take_back(state.bookings, draft)
-        first = statements(side_answer)
-
-        missing = draft.next_missing()
-        if missing is None:
-            summary = _prepare_booking(ctx, draft)
-            return _say(
-                ctx,
-                f"{first} Let me read that back: {summary}. Is that right?".strip(),
-                "NOT saved yet. It was read back to the caller. If they agree, call confirm.",
-            )
-        if missing == "notes":
-            draft.notes_asked = True
-        # Repeating what was understood lets the caller correct it at once.
-        before = problems.get(missing) or (f"{', '.join(heard)}." if heard and not problems else "")
-        return _say(
-            ctx,
-            " ".join(part for part in (first, before, QUESTIONS[missing]) if part),
-            f"Noted. NOT saved yet. The caller was asked for: {missing}.",
-        )
+        return _next_step(ctx, draft, problems, heard, first=statements(side_answer))
 
     @function_tool
     async def find_booking(self, ctx: RunContext[CallState], code: str | None = None) -> str:
@@ -292,11 +301,29 @@ class BookingAgent(Agent):
             raise ToolError(
                 f"The caller has not answered yet. Ask if this is right: {pending.summary}."
             )
+        # And they must not have said no. A model sometimes hears a yes in any answer.
+        if _only_said_no(ctx):
+            return _ask_what_is_wrong(ctx)
+        if _refused(_last_words(ctx)):
+            raise ToolError(
+                "The caller did not agree, so nothing was saved. If they corrected something, "
+                "call note_details or start_change with it. If not, ask what should be different."
+            )
         # A caller who talks over this moment must not leave a booking half told.
         ctx.disallow_interruptions()
         state.pending = None
-        with _speakable():
+        try:
             words = await pending.run()
+        except BookingError as error:
+            return await _refused_at_the_end(ctx, pending, error)
+        except _DATABASE_DOWN:
+            logger.exception("saving failed")
+            state.pending = replace(pending, prepared_at_turn=_turns(ctx))
+            return _say(
+                ctx,
+                "Sorry, I could not save that because of a technical problem. Shall I try again?",
+                "NOT saved. If the caller agrees, call confirm again.",
+            )
         # Fixed words, so the code is always read out digit by digit and never made up.
         return _say(ctx, f"{words} {ANYTHING_ELSE}", "Saved.", allow_interruptions=False)
 
@@ -364,11 +391,8 @@ class _speakable:
         return None
 
     def __exit__(self, _kind: object, error: BaseException | None, _trace: object) -> None:
-        if isinstance(error, NoTableError) and error.alternatives:
-            times = ", ".join(say_time(slot) for slot in error.alternatives)
-            raise ToolError(f"{error} The nearest free times that day are {times}.") from error
         if isinstance(error, BookingError):
-            raise ToolError(str(error)) from error
+            raise ToolError(in_words(error)) from error
 
 
 def _turns(ctx: RunContext[CallState]) -> int:
@@ -383,6 +407,26 @@ def _last_words(ctx: RunContext[CallState]) -> str:
         if item.type == "message" and item.role == "user":
             return (item.text_content or "").replace("\u2019", "'")
     return ""
+
+
+def _refused(words: str) -> bool:
+    return bool(_REFUSED.search(words)) and not _AGREED.search(words)
+
+
+def _only_said_no(ctx: RunContext[CallState]) -> bool:
+    """The caller turned down the booking that was read back, but not what is wrong with it."""
+    pending, words = ctx.userdata.pending, _last_words(ctx)
+    if pending is None or pending.outcome != "booked" or _turns(ctx) <= pending.prepared_at_turn:
+        return False
+    return _refused(words) and bool(_ONLY_NO.match(words))
+
+
+def _ask_what_is_wrong(ctx: RunContext[CallState]) -> llm.ToolResult:
+    return _say(
+        ctx,
+        "Sorry about that. What should I change?",
+        "NOT saved, and nothing changed. When the caller says what is wrong, call note_details.",
+    )
 
 
 def _say(
@@ -403,8 +447,71 @@ def _prepare(
         state.outcome = outcome
         return answer
 
-    state.pending = PendingAction(summary, run_and_note, _turns(ctx))
+    state.pending = PendingAction(summary, outcome, run_and_note, _turns(ctx))
     return f"Ready, but NOT saved. Read this back and ask if it is right: {summary}."
+
+
+def _join(*parts: str) -> str:
+    return " ".join(part for part in parts if part)
+
+
+def _next_step(
+    ctx: RunContext[CallState],
+    draft: BookingDraft,
+    problems: dict[str, str],
+    heard: Sequence[str] = (),
+    first: str = "",
+) -> llm.ToolResult:
+    """Ask for the next missing detail, or read the whole booking back."""
+    warning = note = ""
+    own = _own_booking_then(ctx, draft)
+    if own and own.code != draft.told_about:
+        draft.told_about = own.code
+        warning = (
+            f"You already have a booking for {say_party(own.party_size)} at "
+            f"{say_time(own.starts_at)} that day. This would be another one."
+        )
+        note = f" If they meant that booking, code {own.code}, use start_change instead."
+    missing = draft.next_missing()
+    if missing is None:
+        summary = _prepare_booking(ctx, draft)
+        return _say(
+            ctx,
+            _join(first, warning, f"Let me read that back: {summary}. Is that right?"),
+            f"NOT saved yet. It was read back to the caller. If they agree, call confirm.{note}",
+        )
+    if missing == "notes":
+        draft.notes_asked = True
+    # Repeating what was understood lets the caller correct it at once.
+    before = problems.get(missing) or (f"{', '.join(heard)}." if heard and not problems else "")
+    return _say(
+        ctx,
+        _join(first, before, warning, QUESTIONS[missing]),
+        f"Noted. NOT saved yet. The caller was asked for: {missing}.{note}",
+    )
+
+
+async def _refused_at_the_end(
+    ctx: RunContext[CallState], pending: PendingAction, error: BookingError
+) -> llm.ToolResult:
+    """The caller agreed, but someone else was faster. Say so, and offer the nearest times."""
+    state = ctx.userdata
+    if pending.outcome == "booked" and state.draft:
+        return _next_step(ctx, state.draft, await take_back(state.bookings, state.draft))
+    if isinstance(error, NoTableError):
+        ask = "Your old booking has not changed. What other time would you like?"
+    else:
+        ask = ANYTHING_ELSE
+    return _say(ctx, f"Sorry. {in_words(error)} {ask}", f"NOT saved. {in_words(error)}")
+
+
+def _own_booking_then(ctx: RunContext[CallState], draft: BookingDraft) -> Booking | None:
+    """A booking of this caller at the same time. Only one that they have shown a right to."""
+    if draft.day is None or draft.at is None:
+        return None
+    service = ctx.userdata.bookings
+    starts_at = service.restaurant.moment(draft.day, draft.at)
+    return next((b for b in ctx.userdata.allowed.values() if service.overlaps(b, starts_at)), None)
 
 
 def _prepare_booking(ctx: RunContext[CallState], draft: BookingDraft) -> str:
@@ -415,17 +522,25 @@ def _prepare_booking(ctx: RunContext[CallState], draft: BookingDraft) -> str:
     phone, notes = draft.phone, draft.notes or ""
     assert day and at is not None and party_size and name
     starts_at = restaurant.moment(day, at)
+    tried = False
 
     async def save() -> str:
-        booking = await state.bookings.create(
-            guest_name=name,
-            phone=phone,
-            party_size=party_size,
-            starts_at=starts_at,
-            notes=notes,
-            source=state.channel,
-            call_id=state.call_id,
-        )
+        nonlocal tried
+        service = state.bookings
+        # If the connection broke while saving, the booking may be there. Do not make a second one.
+        there = await service.saved_in_call(state.call_id, starts_at) if tried else []
+        tried = True
+        booking = next((b for b in there if b.code not in state.allowed), None)
+        if booking is None:
+            booking = await service.create(
+                guest_name=name,
+                phone=phone,
+                party_size=party_size,
+                starts_at=starts_at,
+                notes=notes + await _for_staff(state, phone, starts_at),
+                source=state.channel,
+                call_id=state.call_id,
+            )
         state.allowed[booking.code] = booking
         state.draft = None
         return f"Your table is booked. Your booking code is {say_code(booking.code)}."
@@ -437,6 +552,18 @@ def _prepare_booking(ctx: RunContext[CallState], draft: BookingDraft) -> str:
         summary += f", with the note: {notes.rstrip('.')}"
     _prepare(ctx, summary, "booked", save)
     return summary
+
+
+async def _for_staff(state: CallState, phone: str | None, starts_at: datetime) -> str:
+    """A remark if this number has another booking then. The caller only said the number, so
+    telling them would tell anyone about someone else's booking.
+    """
+    if phone is None:
+        return ""
+    for booking in await state.bookings.upcoming_for_phone(phone):
+        if booking.code not in state.allowed and state.bookings.overlaps(booking, starts_at):
+            return f" (Same phone number as booking {booking.code})"
+    return ""
 
 
 def _allowed(ctx: RunContext[CallState], code: str) -> Booking:

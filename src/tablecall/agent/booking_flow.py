@@ -37,6 +37,8 @@ class BookingDraft:
     # An empty text means that the caller was asked and has no requests.
     notes: str | None = None
     notes_asked: bool = False
+    # The code of the caller's own booking at the same time, once they have been told about it.
+    told_about: str | None = None
 
     def next_missing(self) -> str | None:
         return next((name for name in QUESTIONS if getattr(self, name) is None), None)
@@ -62,6 +64,14 @@ def statements(text: str | None) -> str:
     return " ".join(sentence for sentence in sentences if not sentence.endswith("?"))[:200]
 
 
+def in_words(error: BookingError) -> str:
+    """Why it cannot be booked, with the nearest free times if there are any."""
+    if isinstance(error, NoTableError) and error.alternatives:
+        times = ", ".join(say_time(slot) for slot in error.alternatives)
+        return f"{error} The nearest free times that day are {times}."
+    return str(error)
+
+
 async def take_back(service: BookingService, draft: BookingDraft) -> dict[str, str]:
     """Remove a date or time that cannot be booked, and say why, so that it is asked again."""
     if draft.day is None:
@@ -71,22 +81,20 @@ async def take_back(service: BookingService, draft: BookingDraft) -> dict[str, s
     except BookingError as error:
         draft.day = None
         return {"day": f"Sorry. {error}"}
+    people = draft.party_size or 1
+    free = await service.free_slots(draft.day, people)
+    if not free:
+        # Full, or too late today. No time would work, so do not ask for one.
+        draft.day = None
+        return {"day": "Sorry, we have no table left on that day."}
     if draft.at is None:
         return {}
     starts_at = service.restaurant.moment(draft.day, draft.at)
     try:
-        if draft.party_size is None:
-            service.check_rules(starts_at, 1)
-        else:
-            await service.check_available(starts_at, draft.party_size)
-    except NoTableError as error:
-        if not error.alternatives:
-            draft.day = None
-            return {"day": "Sorry, we have no table left on that day."}
-        draft.at = None
-        times = ", ".join(say_time(slot) for slot in error.alternatives)
-        return {"at": f"Sorry. {error} The nearest free times that day are {times}."}
+        service.check_rules(starts_at, people)
+        if draft.party_size and starts_at not in free:
+            raise service.no_table(starts_at, free)
     except BookingError as error:
         draft.at = None
-        return {"at": f"Sorry. {error}"}
+        return {"at": f"Sorry. {in_words(error)}"}
     return {}

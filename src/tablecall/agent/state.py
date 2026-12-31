@@ -15,6 +15,7 @@ class PendingAction:
     """Something the guest still has to agree to. Nothing is saved before that."""
 
     summary: str
+    outcome: Outcome
     # Saves it, and returns the words that tell the guest so.
     run: Callable[[], Awaitable[str]]
     # How many times the guest had spoken when the agent prepared this.
