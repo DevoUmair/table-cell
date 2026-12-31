@@ -2,6 +2,7 @@
 
 [![CI/CD](https://github.com/DevoUmair/table-cell/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/DevoUmair/table-cell/actions/workflows/ci-cd.yml)
 
+
 A voice agent that books restaurant tables. A guest calls from a web page or by phone and talks to
 it, and the booking appears on the staff page while they are still on the line.
 
