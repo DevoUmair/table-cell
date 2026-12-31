@@ -1,4 +1,4 @@
-# Tablecall
+# Tablecell
 
 A voice agent that books restaurant tables. A guest calls from a web page or by phone and talks to
 it, and the booking appears on the staff page while they are still on the line.
@@ -132,7 +132,7 @@ database. It needs about 4 virtual cores and 8 GB of memory, and a domain name f
 static pages, such as GitHub Pages, cannot run the agent.
 
 ```
-git clone https://github.com/DevoUmair/table-cell.git tablecall && cd tablecall
+git clone https://github.com/DevoUmair/table-cell.git tablecell && cd tablecell
 sudo bash deploy/aws/setup.sh            # installs Docker; then sign out and in again
 python3 scripts/make_env.py              # writes .env with random passwords
 nano .env                                # the keys, SITE_ADDRESS and SECURE_COOKIES=true
@@ -171,6 +171,8 @@ Restart the API and the agent after a change. The questions of a booking, their 
 are one list in [booking_flow.py](src/tablecall/agent/booking_flow.py).
 
 ## Work on the code
+
+The command, the Python package and the database are named `tablecall`, an earlier name.
 
 | Folder | What is in it |
 | --- | --- |

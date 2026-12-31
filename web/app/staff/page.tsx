@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from "next";
 import { StaffPage } from "../../components/staff-page";
 
 export const metadata: Metadata = {
-  title: "Bookings · Tablecall",
+  title: "Bookings · Tablecell",
   robots: { index: false },
 };
 

@@ -75,7 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await feed.stop()
             await pool.close()
 
-    app = FastAPI(title="Tablecall", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Tablecell", lifespan=lifespan, docs_url=None, redoc_url=None)
 
     @app.exception_handler(BookingError)
     async def booking_error(_: Request, error: BookingError) -> JSONResponse:

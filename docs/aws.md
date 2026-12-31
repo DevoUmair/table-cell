@@ -50,10 +50,10 @@ Do this before the first start, because the certificate is requested then.
 ## 4. The software
 
 ```
-git clone https://github.com/DevoUmair/table-cell.git tablecall && cd tablecall
+git clone https://github.com/DevoUmair/table-cell.git tablecell && cd tablecell
 sudo bash deploy/aws/setup.sh       # installs Docker and turns on security updates
 exit                                # and sign in again, so that you may use Docker
-cd tablecall
+cd tablecell
 python3 scripts/make_env.py         # writes .env with random passwords
 nano .env
 ```
