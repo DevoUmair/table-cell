@@ -204,9 +204,9 @@ saving, and whole conversations where a scripted model makes mistakes on purpose
 ### Measured so far
 
 With real models, on 1 January 2027: Gemini 3.5 Flash-Lite with gpt-oss-120b on Groq as the second
-model passed **11 of 11** typed conversations in `evals.conversations`, and never asked two questions
-in one turn. Each conversation ran once. They run faster than people talk, so Gemini's free limit was
-reached, and Groq gave some of the answers.
+model passed **13 of 14** typed conversations in `evals.conversations`, and never asked two questions
+in one turn. Each conversation ran once. They run faster than people talk, so both free limits were
+reached. That stopped the 14th conversation, which passed when it ran again alone.
 
 On a 4-core cloud machine without a GPU, on 31 December 2026, with a synthetic voice as the caller:
 
