@@ -11,7 +11,17 @@ import asyncpg
 
 Channel = Literal["phone", "browser"]
 Outcome = Literal[
-    "booked", "changed", "cancelled", "message", "transferred", "no_action", "refused", "failed"
+    "booked",
+    "changed",
+    "cancelled",
+    "ordered",
+    "order_changed",
+    "order_cancelled",
+    "message",
+    "transferred",
+    "no_action",
+    "refused",
+    "failed",
 ]
 
 

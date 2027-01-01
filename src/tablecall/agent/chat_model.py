@@ -19,6 +19,8 @@ class ChatModel(openai.LLM):
     def __init__(self, *, base_url: str, **options: Any) -> None:
         self.is_gemini = "generativelanguage.googleapis.com" in base_url
         super().__init__(base_url=base_url, **options)
+        # The log names a model that fails by its label.
+        self._label = self.model
 
     def chat(  # type: ignore[override]
         self, *, chat_ctx: llm.ChatContext, **options: Any

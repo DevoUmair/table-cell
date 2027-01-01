@@ -7,6 +7,7 @@ therefore waits for a pause, and then sends everything since the last one.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from functools import lru_cache
 
 import numpy as np
@@ -35,12 +36,15 @@ def load(size: str):
 
 
 class WhisperSTT(stt.STT):
-    def __init__(self, size: str, *, language: str = "en") -> None:
+    def __init__(self, size: str, *, language: str = "en", keyterms: Sequence[str] = ()) -> None:
+        """`keyterms`: names that the caller may say, such as dishes and towns."""
         super().__init__(
             capabilities=stt.STTCapabilities(streaming=False, interim_results=False),
         )
         self._size = size
         self._language = language
+        # Whisper takes this for the text before the call, and then prefers the same words.
+        self._before = f"A call to {', '.join(keyterms)}." if keyterms else None
 
     @property
     def model(self) -> str:
@@ -76,6 +80,7 @@ class WhisperSTT(stt.STT):
             sound.mean(axis=1, dtype=np.float32) / 32768,
             language=self._language,
             beam_size=1,
+            initial_prompt=self._before,
             condition_on_previous_text=False,
             without_timestamps=True,
         )

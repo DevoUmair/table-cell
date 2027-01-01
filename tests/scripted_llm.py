@@ -30,8 +30,11 @@ class ScriptedLLM(llm.LLM):
     def __init__(self) -> None:
         super().__init__()
         self.script: deque[str | Call | RunOn | Exception] = deque()
+        # What the model was given for each answer.
+        self.contexts: list[llm.ChatContext] = []
 
     def chat(self, *, chat_ctx, tools=None, conn_options=DEFAULT_API_CONNECT_OPTIONS, **_):
+        self.contexts.append(chat_ctx.copy())
         return _Stream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
 
 

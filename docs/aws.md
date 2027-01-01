@@ -98,7 +98,7 @@ Under **Deployment branches and tags**, allow only `main`. Then add these **envi
 | `POSTGRES_PASSWORD` | A random text with only letters, numbers, `-`, `_` and `.` |
 | `SITE_ADDRESS` | The domain name, such as `book.example.com`. It turns on HTTPS. |
 
-These are optional: `LLM_FALLBACK_API_KEY` (the Groq key), `STT_API_KEY` and `STAFF_PHONE`.
+These are optional: `OPENROUTER_API_KEY`, `LLM_FALLBACK_API_KEY` (the Groq key), `STT_API_KEY` and `STAFF_PHONE`.
 `python3 scripts/make_env.py` makes good random texts, if you have no `.env` yet.
 
 Every other line of [.env.example](../.env.example) can be an **environment variable** on the same page,
@@ -221,12 +221,14 @@ LIVEKIT_URL=wss://your-project.livekit.cloud
 LIVEKIT_API_KEY=...
 LIVEKIT_API_SECRET=...
 LLM_API_KEY=...
+OPENROUTER_API_KEY=...
 LLM_FALLBACK_API_KEY=...
 SITE_ADDRESS=book.example.com
 SECURE_COOKIES=true
 ```
 
-- `LLM_API_KEY` is the Gemini key, and `LLM_FALLBACK_API_KEY` is the Groq key.
+- `LLM_API_KEY` is the Gemini key, and `LLM_FALLBACK_API_KEY` is the Groq key. The one for OpenRouter
+  can stay empty.
 - A domain name in `SITE_ADDRESS` turns on HTTPS. Caddy gets the certificate and renews it by itself.
 - `SECURE_COOKIES=true` sends the staff sign-in only over HTTPS.
 - `DATABASE_URL` stays empty: the database runs in its own container.

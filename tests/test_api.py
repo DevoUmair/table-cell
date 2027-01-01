@@ -53,7 +53,7 @@ def new_booking(**changes):
     )
 
 
-PUBLIC = {"/api/health", "/api/session", "/api/about", "/api/browser-call"}
+PUBLIC = {"/api/health", "/api/session", "/api/about", "/api/browser-call", "/api/menu"}
 
 
 async def test_everything_for_staff_needs_a_password(client):
@@ -64,12 +64,12 @@ async def test_everything_for_staff_needs_a_password(client):
         if route.path in PUBLIC:
             continue
         path = route.path.removeprefix("/api").replace("{day}", "2027-01-02")
-        for name in ("booking_id", "message_id"):
+        for name in ("booking_id", "message_id", "order_id", "customer_id"):
             path = path.replace("{" + name + "}", "1")
         for method in route.methods:
             assert (await client.request(method, path)).status_code == 401, path
             checked += 1
-    assert checked >= 9
+    assert checked >= 20
 
 
 def _routes(routes):
@@ -136,6 +136,98 @@ async def test_a_closed_day_has_no_hours(staff):
     assert (await staff.get("/days/2027-01-04")).json()["opens"] is None
 
 
+async def test_each_branch_has_its_own_day(staff):
+    body = new_booking(starts_at="2027-01-04T19:00:00+05:30", branch="colombo", party_size=10)
+    assert (await staff.post("/bookings", json=body)).json()["table_name"] == "C7"
+    assert (await staff.post("/bookings", json=body | {"branch": "kandy"})).status_code == 409
+    days = {
+        branch: (await staff.get(f"/days/2027-01-04?branch={branch}")).json()
+        for branch in ("kandy", "colombo")
+    }
+    assert days["kandy"]["opens"] is None and days["kandy"]["bookings"] == []
+    assert len(days["colombo"]["bookings"]) == 1
+    assert (await staff.get("/days/2027-01-04?branch=jaffna")).status_code == 409
+    about = (await staff.get("/restaurant")).json()
+    assert [branch["id"] for branch in about["branches"]] == ["kandy", "colombo", "galle"]
+
+
+def new_order(**changes):
+    lines = [{"item_id": "chicken-kottu", "size": "large", "quantity": 2, "note": "mild"}]
+    return {"kind": "table", "table_name": "T3", "lines": lines} | changes
+
+
+async def test_an_order_at_the_register_from_start_to_end(staff):
+    response = await staff.post("/orders", json=new_order())
+    assert response.status_code == 201, response.text
+    order = response.json()
+    # The kitchen gets it at once: nobody has to accept an order of the staff.
+    assert (order["status"], order["total"], order["source"]) == ("preparing", 429_000, "staff")
+    assert order["lines"][0]["name"] == "Chicken Kottu"
+
+    for status in ("ready", "served"):
+        moved = await staff.put(f"/orders/{order['id']}/status", json={"status": status})
+        assert moved.json()["status"] == status
+    early = await staff.put(f"/orders/{order['id']}/status", json={"status": "done"})
+    assert early.status_code == 409 and "not paid" in early.json()["detail"]
+    payment = {"order_ids": [order["id"]], "payment": "card"}
+    [paid] = (await staff.post("/orders/pay", json=payment)).json()
+    assert (paid["status"], paid["payment"]) == ("done", "card")
+    assert (await staff.post("/orders/pay", json=payment)).status_code == 409
+
+    sales = (await staff.get("/sales/2027-01-01")).json()
+    assert (sales["groups"][0]["total"], sales["dishes"][0]["quantity"]) == (429_000, 2)
+    undone = (await staff.post(f"/orders/{order['id']}/undo-payment")).json()
+    assert undone["status"] == "served"
+    cancelled = await staff.put(f"/orders/{order['id']}/status", json={"status": "cancelled"})
+    assert cancelled.json()["status"] == "cancelled"
+    assert (await staff.get("/orders")).json()[0]["code"] == order["code"]
+    assert (await staff.get("/orders?branch=galle")).json() == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ({"lines": []}, 422),
+        ({"lines": [{"item_id": "pizza", "quantity": 1}]}, 409),
+        ({"lines": [{"item_id": "chicken-kottu", "quantity": 1}]}, 409),
+        ({"lines": [{"item_id": "tea", "quantity": 0}]}, 422),
+        ({"table_name": "G1"}, 409),
+        ({"kind": "delivery", "table_name": None, "guest_name": "Nimal"}, 409),
+        ({"branch": "jaffna"}, 409),
+    ],
+)
+async def test_wrong_orders_are_refused(staff, changes, status):
+    assert (await staff.post("/orders", json=new_order(**changes))).status_code == status
+
+
+async def test_a_dish_is_switched_off_and_on(staff):
+    off = {"branch": "galle", "item_id": "tea", "sold_out": True}
+    assert (await staff.put("/sold-out", json=off)).status_code == 204
+    assert (await staff.get("/sold-out?branch=galle")).json() == ["tea"]
+    assert (await staff.get("/sold-out?branch=kandy")).json() == []
+    tea = [{"item_id": "tea", "quantity": 1}]
+    refused = await staff.post(
+        "/orders", json=new_order(branch="galle", table_name="G1", lines=tea)
+    )
+    assert refused.status_code == 409 and "no Ceylon Tea left" in refused.json()["detail"]
+    assert (await staff.put("/sold-out", json=off | {"item_id": "pizza"})).status_code == 409
+
+
+async def test_a_customer_with_their_history(staff):
+    await staff.post("/bookings", json=new_booking(phone="077 123 4567"))
+    pickup = {"kind": "pickup", "table_name": None, "guest_name": "N.", "phone": "0771234567"}
+    await staff.post("/orders", json=new_order(**pickup))
+    [found] = (await staff.get("/customers", params={"search": "0771234567"})).json()
+    assert (found["name"], found["bookings"], found["orders"]) == ("Nimal", 1, 1)
+    change = {"name": "Nimal Perera", "notes": "Window"}
+    assert (await staff.put(f"/customers/{found['id']}", json=change)).json()["notes"] == "Window"
+    guest = (await staff.get(f"/customers/{found['id']}")).json()
+    assert guest["name"] == "Nimal Perera"
+    assert (len(guest["bookings"]), len(guest["orders"][0]["lines"])) == (1, 1)
+    assert (await staff.get("/customers/999999")).status_code == 404
+    assert (await staff.put("/customers/999999", json=change)).status_code == 404
+
+
 async def test_messages_can_be_ticked_off_once(staff, log):
     await log.leave_message(call_id=None, guest_name="Nimal", phone=None, body="Call me")
     [message] = (await staff.get("/messages")).json()
@@ -143,12 +235,23 @@ async def test_messages_can_be_ticked_off_once(staff, log):
     assert (await staff.post(f"/messages/{message['id']}/done")).status_code == 404
 
 
-async def test_guests_see_only_the_name_and_address(client):
-    assert (await client.get("/about")).json() == {
-        "name": "Cinnamon House",
-        "address": "12 Lake Road, Kandy",
-        "calls": True,
+async def test_guests_see_only_the_branches_and_the_menu(client):
+    about = (await client.get("/about")).json()
+    assert (about["name"], about["calls"]) == ("Cinnamon House", True)
+    assert [branch["id"] for branch in about["branches"]] == ["kandy", "colombo", "galle"]
+    assert about["branches"][2] == {
+        "id": "galle",
+        "name": "Galle",
+        "address": "7 Rampart Street, Galle Fort",
+        "today": "Open today 12 noon to 11 PM",
     }
+    menu = (await client.get("/menu")).json()
+    [samosa, *_] = menu["categories"][0]["items"]
+    assert (menu["currency"], samosa["name"], samosa["price"]) == (
+        "LKR",
+        "Vegetable Samosa",
+        45_000,
+    )
 
 
 async def test_a_guest_can_call_without_a_password_but_only_into_one_room(client):
@@ -206,7 +309,7 @@ async def test_the_benchmark_report(staff, pool):
     assert report["in_use"] == {
         "stt": "tinyasr",
         "llm": "gemini-3.5-flash-lite",
-        "llm_fallback": None,
+        "llm_next": ["gemini-3.1-flash-lite", "gemini-2.5-flash-lite"],
         "tts": "pocket-tts",
     }
     assert report["timezone"] == "Asia/Colombo"

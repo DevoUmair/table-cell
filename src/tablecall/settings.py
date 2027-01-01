@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -11,9 +12,27 @@ from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_va
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
 GROQ_URL = "https://api.groq.com/openai/v1"
 # In front of a model name, this means: not on this computer, but at Groq.
 GROQ = "groq/"
+# Free limits count for each model apart, so another model of the same service can still answer.
+SPARE_MODELS = {
+    "gemini-3.5-flash-lite": "gemini-3.1-flash-lite, gemini-2.5-flash-lite",
+    "openai/gpt-oss-120b": "qwen/qwen3.8-27b",
+}
+
+# The services that think, in the order in which they are tried.
+Service = Literal["main", "openrouter", "fallback"]
+SERVICES: tuple[Service, ...] = ("main", "openrouter", "fallback")
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageModel:
+    base_url: str
+    name: str
+    key: SecretStr
+    effort: str | None
 
 
 class Settings(BaseSettings):
@@ -39,11 +58,21 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     # "low" for models that think before they answer. Empty for models without this setting.
     llm_reasoning_effort: str | None = None
-    # Optional second service, used when the first one fails or is out of quota.
+    # Optional: OpenRouter, one key for many models. It is used when the first service fails or is
+    # out of quota. Without a key it is left out.
+    openrouter_api_key: SecretStr = SecretStr("")
+    openrouter_chat_model: str = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    # "none" answers at once. A model that cannot answer without thinking first needs "low".
+    openrouter_reasoning_effort: str = "none"
+    # Optional last service, used when the ones above fail.
     llm_fallback_base_url: str | None = None
     llm_fallback_model: str | None = None
     llm_fallback_api_key: SecretStr = SecretStr("")
     llm_fallback_reasoning_effort: str | None = None
+    # More models of the first and the last service, separated by commas. They take over when a
+    # limit is used up. Empty: those from SPARE_MODELS. "none": no more models.
+    llm_spare_models: str = ""
+    llm_fallback_spare_models: str = ""
 
     # What hears the guest: "tinyasr" or a size of Whisper such as "whisper-base.en", both on this
     # computer, or "groq/whisper-large-v3-turbo", which sends the sound to Groq.
@@ -107,6 +136,45 @@ class Settings(BaseSettings):
                 "STT_MODEL must be tinyasr, whisper-base.en or groq/whisper-large-v3-turbo"
             )
         return model
+
+    def service(self, which: Service) -> list[LanguageModel]:
+        """The models of one service: the one from .env, then its spare ones. Or nothing."""
+        url, name, key, effort, spares = {
+            "main": (
+                self.llm_base_url,
+                self.llm_model,
+                self.llm_api_key,
+                self.llm_reasoning_effort,
+                self.llm_spare_models,
+            ),
+            "openrouter": (
+                OPENROUTER_URL if self.openrouter_api_key.get_secret_value() else None,
+                self.openrouter_chat_model,
+                self.openrouter_api_key,
+                self.openrouter_reasoning_effort,
+                "none",
+            ),
+            "fallback": (
+                self.llm_fallback_base_url,
+                self.llm_fallback_model,
+                self.llm_fallback_api_key,
+                self.llm_fallback_reasoning_effort,
+                self.llm_fallback_spare_models,
+            ),
+        }[which]
+        if not (url and name):
+            return []
+        models = [LanguageModel(url, name, key, effort)]
+        for spare in (spares or SPARE_MODELS.get(name, "")).split(","):
+            if (spare := spare.strip()) and spare != "none":
+                # Qwen knows no "low", and it is quick without thinking first.
+                own = "none" if "qwen" in spare else effort
+                models.append(LanguageModel(url, spare, key, own))
+        return models
+
+    def language_models(self) -> list[LanguageModel]:
+        """Every model that may answer, in the order in which they are tried."""
+        return [model for which in SERVICES for model in self.service(which)]
 
     def groq_key(self) -> str:
         """The key for speech recognition at Groq, or an empty text."""

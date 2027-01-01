@@ -15,7 +15,7 @@ from livekit.plugins import silero
 from tablecall.agent import whisper, worker
 from tablecall.agent.state import CallState
 from tablecall.agent.worker import build_session
-from tablecall.benchmark.fake_call import NoAnswer, NoMessages, OnlyLooking, play
+from tablecall.benchmark.fake_call import NoAnswer, NoMessages, NoOrders, OnlyLooking, play
 from tablecall.benchmark.score import SENTENCES, word_errors
 from tablecall.measure import Turn, TurnLog, now
 from tablecall.settings import Settings
@@ -110,7 +110,12 @@ def guest_call(pool, restaurant, heard, monkeypatch):
         monkeypatch.setattr("tablecall.agent.worker.build_tts", lambda *_: voice)
         settings = Settings(_env_file=None, stt_model="whisper-base.en")
         state = CallState(
-            "benchmark", "browser", None, OnlyLooking(pool, restaurant), NoMessages(pool)
+            "benchmark",
+            "browser",
+            None,
+            OnlyLooking(pool, restaurant),
+            NoOrders(pool, restaurant),
+            NoMessages(pool),
         )
         session = build_session(settings, state, silero.VAD.load(), model=model)
         return await play(

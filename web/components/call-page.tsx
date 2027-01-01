@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, type About } from "../lib/api";
 import { type Line, useCall } from "../lib/use-call";
 import styles from "./call-page.module.css";
+import { CallPanel, MenuButton } from "./call-panel";
 
 /** The page for guests: press one button, and talk. Nobody signs in here. */
 export function CallPage() {
@@ -31,7 +32,7 @@ export function CallPage() {
     <div className={styles.page} data-phase={call.phase}>
       <header className={styles.header}>
         <strong>{about?.name}</strong>
-        <span>{about?.address}</span>
+        <span>{call.branch ?? about?.branches.map(({ name }) => name).join(", ")}</span>
         {call.models && (
           <dl className={styles.models} aria-label="Models of this call">
             <div>
@@ -54,8 +55,8 @@ export function CallPage() {
         <section className={styles.stage}>
           {call.phase === "idle" && (
             <div className={styles.intro}>
-              <h1>Book your table by talking</h1>
-              <p>Try “A table for four, tomorrow at half past seven.”</p>
+              <h1>Book a table or order food by talking</h1>
+              <Examples />
             </div>
           )}
           <Orb
@@ -85,11 +86,23 @@ export function CallPage() {
             <p className={styles.note}>
               {about?.calls === false
                 ? "Calls from this page are turned off now. Please phone the restaurant."
-                : "You will talk to an AI assistant. It can also change or cancel a booking."}
+                : "You will talk to an AI assistant. It can also tell you where your order is."}
             </p>
           )}
+          {call.phase === "idle" && <MenuButton />}
         </section>
-        {call.phase !== "idle" && <Conversation lines={call.lines} />}
+        {call.phase !== "idle" && (
+          <div className={styles.talk}>
+            <CallPanel
+              ticket={call.ticket}
+              show={call.phase === "talking" ? call.show : null}
+              branch={call.branch}
+              about={about}
+              say={call.say}
+            />
+            <Conversation lines={call.lines} />
+          </div>
+        )}
       </main>
 
       {call.phase !== "idle" && (
@@ -119,6 +132,27 @@ export function CallPage() {
         </footer>
       )}
     </div>
+  );
+}
+
+const EXAMPLES = [
+  "What food do you have?",
+  "A table for four, tomorrow at half past seven.",
+  "Two large chicken kottu for delivery, please.",
+  "Where is my order?",
+];
+
+/** One thing to say after the other, so that a guest sees what is possible. */
+function Examples() {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setShown((now) => (now + 1) % EXAMPLES.length), 3500);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <p key={shown} className={styles.example}>
+      Try “{EXAMPLES[shown]}”
+    </p>
   );
 }
 

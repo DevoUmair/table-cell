@@ -26,7 +26,9 @@ export function InUseCards({ inUse }: { inUse: InUse }) {
       kind: "LLM",
       model: inUse.llm,
       line: "LLM_MODEL",
-      also: inUse.llm_fallback ? `${inUse.llm_fallback} takes over when it fails` : "no second model",
+      also: inUse.llm_next.length
+        ? `When it fails: ${inUse.llm_next.join(", then ")}`
+        : "no second model",
     },
     {
       color: styles.speaking,

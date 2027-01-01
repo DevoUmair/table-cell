@@ -1,0 +1,71 @@
+# The menu. The agent, the call page and the register all read this file.
+#
+# price: in the currency of restaurant.toml. Or sizes, such as { regular = 1450, large = 1950 }.
+# id: never change or reuse it. Old orders and the "sold out" switch use it.
+# also: other words that guests say for the dish.
+# tags: vegetarian, vegan or spicy.
+# A dish that is sold out today is switched off on the staff page, not here.
+
+[[categories]]
+name = "Starters"
+items = [
+    { id = "samosa", name = "Vegetable Samosa", price = 450, about = "two pieces, with mint chutney", tags = ["vegan"] },
+    { id = "cutlets", name = "Fish Cutlets", price = 550, about = "three pieces", also = ["fish cakes"] },
+    { id = "cuttlefish", name = "Hot Butter Cuttlefish", price = 1850, tags = ["spicy"], also = ["calamari", "hbc"] },
+    { id = "lentil-soup", name = "Lentil Soup", price = 650, tags = ["vegan"], also = ["dhal soup"] },
+]
+
+[[categories]]
+name = "Kottu and fried rice"
+items = [
+    { id = "chicken-kottu", name = "Chicken Kottu", sizes = { regular = 1450, large = 1950 }, about = "chopped roti with chicken, egg and vegetables", tags = ["spicy"] },
+    { id = "veg-kottu", name = "Vegetable Kottu", sizes = { regular = 1150, large = 1550 }, tags = ["vegetarian", "spicy"], also = ["veg kottu"] },
+    { id = "cheese-kottu", name = "Cheese Kottu", sizes = { regular = 1650, large = 2150 }, about = "chicken kottu with cheese sauce" },
+    { id = "chicken-rice", name = "Chicken Fried Rice", sizes = { regular = 1350, large = 1850 } },
+    { id = "seafood-rice", name = "Seafood Fried Rice", sizes = { regular = 1650, large = 2250 }, about = "prawns and cuttlefish" },
+]
+
+[[categories]]
+name = "Rice and curry"
+items = [
+    { id = "curry-veg", name = "Vegetable Rice and Curry", price = 1100, about = "rice, five vegetable curries and papadam", tags = ["vegan"], also = ["veg rice and curry"] },
+    { id = "curry-chicken", name = "Chicken Rice and Curry", price = 1450, tags = ["spicy"] },
+    { id = "curry-fish", name = "Fish Rice and Curry", price = 1550, tags = ["spicy"] },
+    { id = "black-beef", name = "Black Beef Curry", price = 1950, about = "slow cooked, with rice", tags = ["spicy"], also = ["beef curry"] },
+    { id = "devilled-chicken", name = "Devilled Chicken", price = 1750, tags = ["spicy"], also = ["deviled chicken"] },
+]
+
+[[categories]]
+name = "Hoppers"
+items = [
+    { id = "hoppers", name = "Hopper Set", price = 850, about = "two plain hoppers, one egg hopper and sambol", tags = ["vegetarian"], also = ["hoppers", "egg hoppers"] },
+    { id = "string-hoppers", name = "String Hoppers", price = 900, about = "ten pieces, with dhal and coconut sambol", tags = ["vegan"] },
+]
+
+[[categories]]
+name = "Western"
+items = [
+    { id = "burger", name = "Chicken Burger", price = 1650, about = "grilled, with fries" },
+    { id = "fish-chips", name = "Fish and Chips", price = 1950 },
+    { id = "sandwich", name = "Club Sandwich", price = 1450 },
+    { id = "fries", name = "French Fries", price = 750, tags = ["vegan"], also = ["fries", "chips"] },
+]
+
+[[categories]]
+name = "Desserts"
+items = [
+    { id = "watalappan", name = "Watalappan", price = 650, about = "coconut custard with jaggery and cashew nuts", tags = ["vegetarian"], also = ["watalappam", "wattalapam"] },
+    { id = "curd", name = "Curd and Treacle", price = 550, tags = ["vegetarian"] },
+    { id = "ice-cream", name = "Ice Cream", price = 500, about = "vanilla, chocolate or mango", tags = ["vegetarian"] },
+]
+
+[[categories]]
+name = "Drinks"
+items = [
+    { id = "tea", name = "Ceylon Tea", price = 300, tags = ["vegan"], also = ["tea"] },
+    { id = "iced-coffee", name = "Iced Coffee", price = 600, tags = ["vegetarian"] },
+    { id = "lime", name = "Lime Juice", price = 450, tags = ["vegan"] },
+    { id = "king-coconut", name = "King Coconut", price = 350, tags = ["vegan"], also = ["thambili"] },
+    { id = "ginger-beer", name = "Ginger Beer", price = 350, about = "no alcohol", tags = ["vegan"] },
+    { id = "water", name = "Bottle of Water", price = 150, tags = ["vegan"], also = ["water"] },
+]

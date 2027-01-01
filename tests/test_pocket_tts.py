@@ -68,10 +68,11 @@ ONCE = APIConnectOptions(max_retry=0, timeout=2)
 async def test_sound_arrives_as_frames(speak):
     second = b"\x01\x00" * 24_000
     tts, forms = await speak(200, [HEADER[:20], HEADER[20:] + second[:999], second[999:]])
-    frame = await tts.synthesize("Hello", conn_options=ONCE).collect()
+    frame = await tts.synthesize("It is 1,450 rupees.", conn_options=ONCE).collect()
     assert frame.duration == pytest.approx(1.0, abs=0.02)
     assert frame.sample_rate == 24_000
-    assert forms == [{"text": "Hello", "voice_url": "alba"}]
+    text = "It is one thousand four hundred and fifty rupees."
+    assert forms == [{"text": text, "voice_url": "alba"}]
 
 
 @pytest.mark.parametrize(("status", "chunks"), [(500, [b"broken"]), (200, []), (200, [b"x" * 40])])

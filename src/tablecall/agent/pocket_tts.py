@@ -20,6 +20,8 @@ from livekit.agents import (
     utils,
 )
 
+from ..speech import spell_numbers
+
 SAMPLE_RATE = 24_000
 
 
@@ -67,7 +69,8 @@ class _PocketStream(tts.ChunkedStream):
         timeout = aiohttp.ClientTimeout(
             total=60, sock_connect=self._conn_options.timeout, sock_read=15
         )
-        form = {"text": self.input_text, "voice_url": self._tts._voice}
+        # The voice reads "4,550" wrongly, but never the words for it.
+        form = {"text": spell_numbers(self.input_text), "voice_url": self._tts._voice}
         try:
             async with self._tts._session().post(
                 self._tts._url, data=form, timeout=timeout

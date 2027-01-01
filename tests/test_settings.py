@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from tablecall.settings import GEMINI_URL, GROQ_URL, Settings
+from tablecall.settings import GEMINI_URL, GROQ_URL, OPENROUTER_URL, Settings
 
 
 def test_the_address_that_neon_shows_is_accepted():
@@ -35,6 +35,40 @@ def test_gemini_as_the_second_model_needs_only_a_model_and_a_key():
     )
     assert settings.llm_fallback_base_url == GEMINI_URL
     assert settings.llm_fallback_reasoning_effort == "low"
+
+
+def test_spare_models_of_the_same_service_take_over():
+    second = {"llm_fallback_base_url": GROQ_URL, "llm_fallback_model": "openai/gpt-oss-120b"}
+
+    def names(**changes) -> list[str]:
+        settings = Settings(_env_file=None, llm_api_key="key", **changes)
+        return [one.name for one in settings.language_models()]
+
+    assert names(**second) == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+    ]
+    assert names(llm_spare_models="none") == ["gemini-3.5-flash-lite"]
+    assert names(llm_model="mine", llm_spare_models="a, b") == ["mine", "a", "b"]
+    *_, last = Settings(_env_file=None, llm_fallback_api_key="k", **second).language_models()
+    assert (last.base_url, last.key.get_secret_value(), last.effort) == (GROQ_URL, "k", "none")
+
+
+def test_openrouter_comes_between_gemini_and_groq():
+    groq = {"llm_fallback_base_url": GROQ_URL, "llm_fallback_model": "openai/gpt-oss-120b"}
+    settings = Settings(_env_file=None, openrouter_api_key="key", **groq)
+    chain = settings.language_models()
+    assert [one.base_url for one in chain] == [
+        *[GEMINI_URL] * 3,
+        OPENROUTER_URL,
+        *[GROQ_URL] * 2,
+    ]
+    assert (chain[3].name, chain[3].effort) == ("nvidia/nemotron-3-ultra-550b-a55b:free", "none")
+    # Without a key it is left out.
+    assert Settings(_env_file=None, openrouter_chat_model="a/b").service("openrouter") == []
 
 
 @pytest.mark.parametrize("name", ["tinyasr", "whisper-tiny.en", "groq/whisper-large-v3-turbo"])

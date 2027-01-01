@@ -1,17 +1,17 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { api, type Booking, type Restaurant } from "../lib/api";
+import { api, type Booking, type Branch } from "../lib/api";
 import { clock } from "../lib/time";
 import { SOURCE } from "./board";
 
 export function BookingDialog({
-  restaurant,
+  branch,
   day: firstDay,
   booking,
   onClose,
   onSaved,
 }: {
-  restaurant: Restaurant;
+  branch: Branch;
   day: string;
   booking?: Booking;
   onClose: () => void;
@@ -32,7 +32,7 @@ export function BookingDialog({
     let current = true;
     setFree(null);
     if (!day) return;
-    api.free(day, party, booking?.id).then(
+    api.free(day, party, branch.id, booking?.id).then(
       (slots) => {
         if (!current) return;
         setFree(slots);
@@ -47,7 +47,7 @@ export function BookingDialog({
     return () => {
       current = false;
     };
-  }, [day, party, booking?.id]);
+  }, [day, party, branch.id, booking?.id]);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -70,6 +70,7 @@ export function BookingDialog({
         ? api.change(booking.id, when)
         : api.create({
             ...when,
+            branch: branch.id,
             guest_name: String(form.get("guest_name")),
             phone: String(form.get("phone")).trim() || null,
             notes: String(form.get("notes")),
@@ -116,7 +117,7 @@ export function BookingDialog({
             <input
               type="date"
               value={day}
-              min={restaurant.today}
+              min={branch.today}
               required
               onChange={(event) => setDay(event.target.value)}
             />
@@ -126,7 +127,7 @@ export function BookingDialog({
             <input
               type="number"
               min={1}
-              max={restaurant.largest_table}
+              max={branch.largest_table}
               value={party || ""}
               required
               onChange={(event) => setParty(event.target.valueAsNumber || 0)}

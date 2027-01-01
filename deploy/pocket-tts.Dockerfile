@@ -7,4 +7,4 @@ RUN useradd --create-home app && mkdir /models && chown app /models
 ENV HF_HOME=/models
 USER app
 EXPOSE 8001
-CMD ["pocket-tts", "serve", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["pocket-tts", "serve", "--language", "english_7m_2026-10", "--host", "0.0.0.0", "--port", "8001"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable, Coroutine
 from statistics import median
@@ -14,7 +15,9 @@ from livekit.agents import (
     AgentServer,
     AgentSession,
     AgentStateChangedEvent,
+    APIStatusError,
     ErrorEvent,
+    FunctionToolsExecutedEvent,
     JobContext,
     JobProcess,
     UserStateChangedEvent,
@@ -28,15 +31,17 @@ from livekit.plugins import openai, silero, tinyasr
 from pydantic import SecretStr
 
 from .. import db
-from ..bookings import BookingService, normalise_phone
+from ..bookings import BookingService
 from ..calls import CallLog, Channel
+from ..customers import normalise_phone
 from ..measure import TurnLog
+from ..orders import OrderService
 from ..restaurant import Restaurant
 from ..settings import GROQ, GROQ_URL, Settings, get_settings
 from . import whisper
-from .booking_agent import BookingAgent
 from .chat_model import ChatModel
 from .pocket_tts import PocketTTS
+from .restaurant_agent import RestaurantAgent
 from .state import CallState
 from .stopwatch import Stopwatch
 
@@ -89,28 +94,35 @@ async def prepare_database() -> None:
 
 
 def build_llm(settings: Settings) -> llm.LLM:
-    first = chat_model(
-        settings.llm_base_url,
-        settings.llm_model,
-        settings.llm_api_key,
-        settings.llm_reasoning_effort,
-    )
-    if not (settings.llm_fallback_model and settings.llm_fallback_base_url):
-        return first
-    second = chat_model(
-        settings.llm_fallback_base_url,
-        settings.llm_fallback_model,
-        settings.llm_fallback_api_key,
-        settings.llm_fallback_reasoning_effort,
-    )
-    return llm.FallbackAdapter([first, second], attempt_timeout=6)
+    models: list[llm.LLM] = [
+        chat_model(one.base_url, one.name, one.key, one.effort)
+        for one in settings.language_models()
+    ]
+    return models[0] if len(models) == 1 else llm.FallbackAdapter(models, attempt_timeout=6)
+
+
+class ShortLimits(logging.Filter):
+    """A used-up limit is normal on a free plan. It gets one line in the log, not a page."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        error = record.exc_info[1] if record.exc_info else None
+        if isinstance(error, APIStatusError) and error.status_code == 429:
+            record.msg = f"{record.msg}: the limit of {getattr(record, 'llm', 'it')} is used up"
+            record.exc_info = None
+        return True
+
+
+logging.getLogger("livekit.agents").addFilter(ShortLimits())
 
 
 def chat_model(base_url: str, model: str, key: SecretStr, effort: str | None) -> ChatModel:
     # A strict schema demands every detail in every call. Models leave out what the caller has not
     # said, as they are told to, and Groq then refuses the whole answer.
     options: dict[str, Any] = {"_strict_tool_schema": False}
-    if effort:
+    if effort and "openrouter.ai" in base_url:
+        # OpenRouter has its own words for this, the same ones for every model behind it.
+        options["extra_body"] = {"reasoning": {"effort": effort}}
+    elif effort:
         options["reasoning_effort"] = effort
     # Google ignores a temperature now, and says that later models will refuse it.
     if "generativelanguage.googleapis.com" not in base_url:
@@ -123,7 +135,7 @@ def chat_model(base_url: str, model: str, key: SecretStr, effort: str | None) ->
 def build_stt(settings: Settings, restaurant: Restaurant) -> stt.STT:
     name = settings.stt_model
     if name == "tinyasr":
-        return tinyasr.STT(language=LANGUAGE, keyterms=[restaurant.name])
+        return tinyasr.STT(language=LANGUAGE, keyterms=restaurant.names_to_hear)
     if name.startswith(GROQ):
         return openai.STT(
             model=name.removeprefix(GROQ),
@@ -131,7 +143,9 @@ def build_stt(settings: Settings, restaurant: Restaurant) -> stt.STT:
             base_url=GROQ_URL,
             api_key=settings.groq_key() or "missing",
         )
-    return whisper.WhisperSTT(name.removeprefix("whisper-"), language=LANGUAGE)
+    return whisper.WhisperSTT(
+        name.removeprefix("whisper-"), language=LANGUAGE, keyterms=restaurant.names_to_hear
+    )
 
 
 def build_tts(settings: Settings, http: aiohttp.ClientSession | None = None) -> tts.TTS:
@@ -203,6 +217,7 @@ async def answer(ctx: JobContext) -> None:
         channel=channel,
         caller_phone=caller_phone,
         bookings=BookingService(pool, restaurant),
+        orders=OrderService(pool, restaurant),
         log=log,
         transfer=transfer if on_phone and settings.staff_phone else None,
     )
@@ -255,8 +270,9 @@ async def answer(ctx: JobContext) -> None:
 
     await state.recognise_caller()
     await _show_models(ctx.room, session, stopwatch)
+    _show_page(ctx.room, session, state)
     await session.start(
-        agent=BookingAgent(state),
+        agent=RestaurantAgent(state),
         room=ctx.room,
         room_options=RoomOptions(participant_identity=caller.identity),
         record=False,
@@ -293,17 +309,49 @@ async def _show_models(
             task.add_done_callback(tasks.discard)
 
 
-def _watch_errors(session: AgentSession[CallState], state: CallState, hang_up: HangUp) -> None:
-    """If the language model stays down, say so instead of leaving the caller in silence."""
+def _show_page(room: rtc.Room, session: AgentSession[CallState], state: CallState) -> None:
+    """Keep the call page up to date: the branch, the ticket, and what the agent wants to show. Only
+    this caller is in the room."""
+    shown: dict[str, str] = {}
     tasks: set[asyncio.Task[None]] = set()
+
+    def update(_event: FunctionToolsExecutedEvent | None = None) -> None:
+        now = {name: json.dumps(value) for name, value in state.for_page().items()}
+        changed = {name: value for name, value in now.items() if shown.get(name) != value}
+        if not changed:
+            return
+        shown.update(changed)
+        task = asyncio.create_task(room.local_participant.set_attributes(changed))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    update()
+    session.on("function_tools_executed", update)
+
+
+def _watch_errors(session: AgentSession[CallState], state: CallState, hang_up: HangUp) -> None:
+    """When no language model answers, ask the caller to say it again: most limits are for one
+    minute. The second time in a row, say what is wrong and hang up. Never leave them in silence."""
+    tasks: set[asyncio.Task[None]] = set()
+    failed_at: int | None = None
 
     @session.on("error")
     def on_error(event: ErrorEvent) -> None:
+        nonlocal failed_at
         if getattr(event.error, "recoverable", True) or tasks:
             return
         logger.error("a voice service failed", extra={"error": str(event.error)})
-        state.outcome = "failed" if state.outcome == "no_action" else state.outcome
-        if isinstance(event.source, llm.LLM):
+        if not isinstance(event.source, llm.LLM):
+            state.outcome = "failed" if state.outcome == "no_action" else state.outcome
+            return
+        turn = sum(
+            1 for item in session.history.items if item.type == "message" and item.role == "user"
+        )
+        if failed_at is None or turn > failed_at + 1:
+            failed_at = turn
+            session.say("Sorry, that took too long. Can you say it again, please?")
+        elif turn > failed_at:
+            state.outcome = "failed" if state.outcome == "no_action" else state.outcome
             words = "I am sorry, I have a technical problem. Please call again in a few minutes."
             tasks.add(asyncio.create_task(hang_up(words)))
 

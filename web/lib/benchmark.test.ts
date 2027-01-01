@@ -51,7 +51,7 @@ test("setups are the combinations of models, the fastest first", () => {
     ["whisper-base.en", 2],
   ]);
   near(total(found[0]!.parts!), 1.8);
-  const inUse = { stt: "tinyasr", llm: "gemini", llm_fallback: null, tts: "pocket-tts" };
+  const inUse = { stt: "tinyasr", llm: "gemini", llm_next: [], tts: "pocket-tts" };
   assert.deepEqual(found.map((one) => isInUse(one, inUse)), [true, false]);
 });
 

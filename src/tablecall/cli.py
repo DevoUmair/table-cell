@@ -23,8 +23,8 @@ def main() -> None:
     benchmark.add_argument(
         "--llm",
         nargs="+",
-        choices=["main", "fallback"],
-        help="use only the main or only the second model. Without this: as in a real call",
+        choices=["main", "openrouter", "fallback"],
+        help="use the model of one service only. Without this: as in a real call",
     )
     benchmark.add_argument("--repeat", type=int, default=1, help="how often each setup runs")
     benchmark.add_argument(

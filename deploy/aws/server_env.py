@@ -24,7 +24,7 @@ NEEDED = (
     "POSTGRES_PASSWORD",
     "SITE_ADDRESS",
 )
-OPTIONAL = ("LLM_FALLBACK_API_KEY", "STT_API_KEY", "STAFF_PHONE")
+OPTIONAL = ("OPENROUTER_API_KEY", "LLM_FALLBACK_API_KEY", "STT_API_KEY", "STAFF_PHONE")
 
 
 def collect(secrets: Mapping[str, str], variables: Mapping[str, str]) -> dict[str, str]:

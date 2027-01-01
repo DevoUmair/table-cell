@@ -24,15 +24,27 @@ async def prepare(pool: asyncpg.Pool, restaurant: Restaurant) -> None:
     async with pool.acquire() as connection, connection.transaction():
         await connection.execute("SELECT pg_advisory_xact_lock($1)", _SETUP_LOCK)
         await connection.execute(schema)
+        tables = [
+            (table.name, table.seats, table.area, branch.id)
+            for branch in restaurant.branches
+            for table in branch.tables
+        ]
         await connection.executemany(
             """
-            INSERT INTO dining_tables (name, seats, area) VALUES ($1, $2, $3)
-            ON CONFLICT (name) DO UPDATE
-                SET seats = EXCLUDED.seats, area = EXCLUDED.area, active = true
+            INSERT INTO dining_tables (name, seats, area, branch) VALUES ($1, $2, $3, $4)
+            ON CONFLICT (name) DO UPDATE SET seats = EXCLUDED.seats, area = EXCLUDED.area,
+                branch = EXCLUDED.branch, active = true
             """,
-            [(table.name, table.seats, table.area) for table in restaurant.tables],
+            tables,
         )
         await connection.execute(
             "UPDATE dining_tables SET active = false WHERE name <> ALL($1::text[])",
-            [table.name for table in restaurant.tables],
+            [name for name, *_ in tables],
+        )
+        # Bookings from before there were branches.
+        await connection.execute(
+            """
+            UPDATE bookings SET branch = t.branch FROM dining_tables t
+            WHERE t.name = bookings.table_name AND bookings.branch = '' AND t.branch <> ''
+            """
         )

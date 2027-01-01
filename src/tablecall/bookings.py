@@ -9,22 +9,19 @@ from __future__ import annotations
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Literal, Self
 
 import asyncpg
-import phonenumbers
 
-from .restaurant import Restaurant
+from .customers import MAX_NAME, MAX_NOTES, clean, normalise_phone, remember
+from .restaurant import Restaurant, RuleError
 from .speech import say_date, say_time
 
 Source = Literal["phone", "browser", "staff"]
 
-MAX_NAME = 80
-MAX_NOTES = 300
 
-
-class BookingError(Exception):
-    """A rule said no. The message is written so that it can be read to the guest."""
+class BookingError(RuleError):
+    """A booking rule said no."""
 
 
 class NoTableError(BookingError):
@@ -39,6 +36,7 @@ class NoTableError(BookingError):
 class Booking:
     id: int
     code: str
+    branch: str
     table_name: str
     guest_name: str
     phone: str | None
@@ -54,23 +52,17 @@ class Booking:
 _COLUMNS = ", ".join(Booking.__dataclass_fields__)
 
 
-def normalise_phone(raw: str | None, region: str) -> str | None:
-    """A phone number as +94771234567, or None when it is not a possible number."""
-    if not raw:
-        return None
-    try:
-        number = phonenumbers.parse(raw, region)
-    except phonenumbers.NumberParseException:
-        return None
-    if not phonenumbers.is_possible_number(number):
-        return None
-    return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164)
-
-
 class BookingService:
+    """Checks and saves bookings at one branch. Finding a guest's bookings covers all branches."""
+
     def __init__(self, pool: asyncpg.Pool, restaurant: Restaurant) -> None:
         self._pool = pool
         self.restaurant = restaurant
+
+    def at(self, branch_id: str) -> Self:
+        if branch_id == self.restaurant.branch.id:
+            return self
+        return type(self)(self._pool, self.restaurant.at(branch_id))
 
     # Checking
 
@@ -130,7 +122,7 @@ class BookingService:
             SELECT slot FROM unnest($1::timestamptz[]) AS slot
             WHERE EXISTS (
                 SELECT 1 FROM dining_tables t
-                WHERE t.active AND t.seats >= $2 AND NOT EXISTS (
+                WHERE t.active AND t.branch = $5 AND t.seats >= $2 AND NOT EXISTS (
                     SELECT 1 FROM bookings b
                     WHERE b.table_name = t.name AND b.status = 'confirmed'
                       AND b.id IS DISTINCT FROM $4
@@ -143,6 +135,7 @@ class BookingService:
             party_size,
             self.restaurant.booking.duration,
             ignore_booking,
+            self.restaurant.branch.id,
         )
         return [row["slot"].astimezone(self.restaurant.tz) for row in rows]
 
@@ -175,7 +168,7 @@ class BookingService:
         call_id: str | None = None,
     ) -> Booking:
         self.check_rules(starts_at, party_size)
-        name = _clean(guest_name, MAX_NAME)
+        name = clean(guest_name, MAX_NAME)
         if not name:
             raise BookingError("The booking needs a name.")
         phone = normalise_phone(phone, self.restaurant.phone_region)
@@ -187,21 +180,23 @@ class BookingService:
                         row = await connection.fetchrow(
                             f"""
                             INSERT INTO bookings (code, table_name, guest_name, phone, party_size,
-                                starts_at, ends_at, notes, source, call_id)
-                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                starts_at, ends_at, notes, source, call_id, branch)
+                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                             RETURNING {_COLUMNS}
                             """,
-                            await self._new_code(connection),
+                            await new_code(connection),
                             table,
                             name,
                             phone,
                             party_size,
                             starts_at,
                             self._ends_at(starts_at),
-                            _clean(notes, MAX_NOTES),
+                            clean(notes, MAX_NOTES),
                             source,
                             call_id,
+                            self.restaurant.branch.id,
                         )
+                    await remember(connection, phone=phone, name=name)
                     return self._booking(row)
                 except asyncpg.ExclusionViolationError:
                     continue
@@ -209,7 +204,16 @@ class BookingService:
         raise self.no_table(starts_at, free)
 
     async def change(self, booking_id: int, *, starts_at: datetime, party_size: int) -> Booking:
-        """Move a booking. The guest keeps the old one if the new time is not free."""
+        """Move a booking to another time at the same branch. The guest keeps the old one if the
+        new time is not free.
+        """
+        branch = await self._pool.fetchval("SELECT branch FROM bookings WHERE id = $1", booking_id)
+        if branch is None:
+            raise BookingError("That booking does not exist.")
+        if branch != self.restaurant.branch.id:
+            return await self.at(branch).change(
+                booking_id, starts_at=starts_at, party_size=party_size
+            )
         self.check_rules(starts_at, party_size)
         async with self._pool.acquire() as connection, connection.transaction():
             current = await self._lock_upcoming(connection, booking_id)
@@ -257,10 +261,11 @@ class BookingService:
         rows = await self._pool.fetch(
             f"""
             SELECT {_COLUMNS} FROM bookings
-            WHERE phone = $1 AND status = 'confirmed' AND starts_at > now()
+            WHERE phone = $1 AND status = 'confirmed' AND starts_at > $2
             ORDER BY starts_at LIMIT 5
             """,
             phone,
+            self.restaurant.now(),
         )
         return [self._booking(row) for row in rows]
 
@@ -280,24 +285,36 @@ class BookingService:
         row = await self._pool.fetchrow(
             f"""
             SELECT {_COLUMNS} FROM bookings
-            WHERE code = $1 AND status = 'confirmed' AND starts_at > now()
+            WHERE code = $1 AND status = 'confirmed' AND starts_at > $2
             """,
             digits,
+            self.restaurant.now(),
         )
         return self._booking(row) if row else None
 
+    async def of_guest(self, phone: str, limit: int = 30) -> list[Booking]:
+        """Every booking of a guest, also old ones, for the staff."""
+        rows = await self._pool.fetch(
+            f"SELECT {_COLUMNS} FROM bookings WHERE phone = $1 ORDER BY starts_at DESC LIMIT $2",
+            phone,
+            limit,
+        )
+        return [self._booking(row) for row in rows]
+
     async def on_day(self, day: date) -> list[Booking]:
-        """Every booking of a service day, cancelled ones included."""
+        """Every booking of a service day at this branch, cancelled ones included."""
         opening = self.restaurant.opening(day)
         if opening is None:
             midnight = datetime.combine(day, datetime.min.time(), self.restaurant.tz)
             opening = (midnight, midnight + timedelta(days=1))
         rows = await self._pool.fetch(
             f"""
-            SELECT {_COLUMNS} FROM bookings WHERE starts_at >= $1 AND starts_at < $2
+            SELECT {_COLUMNS} FROM bookings
+            WHERE starts_at >= $1 AND starts_at < $2 AND branch = $3
             ORDER BY starts_at, table_name
             """,
             *opening,
+            self.restaurant.branch.id,
         )
         return [self._booking(row) for row in rows]
 
@@ -316,8 +333,7 @@ class BookingService:
             values[key] = values[key].astimezone(self.restaurant.tz)
         return Booking(**values)
 
-    @staticmethod
-    async def _fitting_tables(connection: asyncpg.Connection, party_size: int) -> list[str]:
+    async def _fitting_tables(self, connection: asyncpg.Connection, party_size: int) -> list[str]:
         """Smallest first, so two guests do not take the table for eight.
 
         The rows stay locked until the transaction ends. Without that, two calls saving at the
@@ -325,27 +341,17 @@ class BookingService:
         """
         rows = await connection.fetch(
             """
-            SELECT name FROM dining_tables WHERE active AND seats >= $1
+            SELECT name FROM dining_tables WHERE active AND seats >= $1 AND branch = $2
             ORDER BY seats, name FOR NO KEY UPDATE
             """,
             party_size,
+            self.restaurant.branch.id,
         )
         return [row["name"] for row in rows]
 
-    @staticmethod
-    async def _new_code(connection: asyncpg.Connection) -> str:
-        """Six digits, because digits are the easiest thing to say on a phone."""
-        for _ in range(20):
-            code = f"{secrets.randbelow(900_000) + 100_000}"
-            taken = await connection.fetchval(
-                "SELECT 1 FROM bookings WHERE code = $1 AND status = 'confirmed'", code
-            )
-            if not taken:
-                return code
-        raise RuntimeError("could not find a free booking code")
-
-    @staticmethod
-    async def _lock_upcoming(connection: asyncpg.Connection, booking_id: int) -> asyncpg.Record:
+    async def _lock_upcoming(
+        self, connection: asyncpg.Connection, booking_id: int
+    ) -> asyncpg.Record:
         row = await connection.fetchrow(
             "SELECT * FROM bookings WHERE id = $1 FOR UPDATE", booking_id
         )
@@ -353,12 +359,25 @@ class BookingService:
             raise BookingError("That booking does not exist.")
         if row["status"] != "confirmed":
             raise BookingError("That booking is already cancelled.")
-        if row["starts_at"] <= datetime.now(UTC):
+        if row["starts_at"] <= self.restaurant.now():
             raise BookingError("That booking has already started.")
         return row
 
 
-def _clean(text: str, limit: int) -> str:
-    """One line, no control characters, not too long."""
-    printable = "".join(character if character.isprintable() else " " for character in text)
-    return " ".join(printable.split())[:limit]
+async def new_code(connection: asyncpg.Connection) -> str:
+    """Six digits, because digits are the easiest thing to say on a phone. No open order and no
+    booking has the same one, so a guest never has to say which of the two a code is for.
+    """
+    for _ in range(20):
+        code = f"{secrets.randbelow(900_000) + 100_000}"
+        taken = await connection.fetchval(
+            """
+            SELECT EXISTS (SELECT 1 FROM bookings WHERE code = $1 AND status = 'confirmed')
+                OR EXISTS (SELECT 1 FROM orders
+                    WHERE code = $1 AND status NOT IN ('done', 'cancelled'))
+            """,
+            code,
+        )
+        if not taken:
+            return code
+    raise RuntimeError("could not find a free code")

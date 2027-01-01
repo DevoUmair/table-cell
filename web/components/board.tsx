@@ -1,4 +1,5 @@
 import type { Booking, Day, Table } from "../lib/api";
+import { money, type Order, sum } from "../lib/orders";
 import { clock, hourMarks, place } from "../lib/time";
 
 const percent = (part: number) => `${(part * 100).toFixed(3)}%`;
@@ -9,11 +10,14 @@ export function Board({
   tables,
   data,
   fresh,
+  orders,
   onOpen,
 }: {
   tables: Table[];
   data: Day | null;
   fresh: ReadonlySet<number>;
+  /** The open orders at the tables, to show which table still has to pay. */
+  orders: Order[];
   onOpen: (booking: Booking) => void;
 }) {
   if (!data) return <div className="board empty" aria-busy="true" />;
@@ -27,6 +31,8 @@ export function Board({
   const removed = [...new Set(confirmed.map((booking) => booking.table_name))].filter(
     (name) => !tables.some((table) => table.name === name),
   );
+  const unpaid = (name: string) =>
+    sum(orders.filter((order) => order.table_name === name && !order.paid_at));
   const rows = [...tables, ...removed.map((name) => ({ name, seats: 0, area: "Removed" }))];
 
   return (
@@ -50,6 +56,7 @@ export function Board({
                 {table.seats ? `${table.seats} seats, ` : ""}
                 {table.area}
               </small>
+              {unpaid(table.name) > 0 && <small className="bill">Bill {money(unpaid(table.name))}</small>}
             </div>
             <div className="track">
               {marks.map((mark) => (

@@ -1,11 +1,12 @@
-# Everything about the restaurant that is not code.
-# The restaurant is made up. Change this file, then restart the API and the agent.
+# Everything about the restaurant that is not code. The dishes are in menu.toml, next to this file.
+# The restaurant is made up. Change both files, then restart the API and the agent.
 
 name = "Cinnamon House"
-address = "12 Lake Road, Kandy"
 timezone = "Asia/Colombo"
 # Used to read phone numbers that callers say without a country code.
 phone_region = "LK"
+currency = "LKR"             # on the staff page and on tickets
+currency_words = "rupees"    # how the agent says it
 
 [booking]
 duration_minutes = 90      # how long a table is held
@@ -13,9 +14,44 @@ slot_minutes = 15          # bookings start at :00, :15, :30 and :45
 min_notice_minutes = 30
 max_days_ahead = 60
 
-# 24-hour local times. A closing time earlier than the opening time means after midnight.
-# Leave a day out to close on that day.
-[hours]
+[orders]
+pickup_minutes = 25        # how long the kitchen needs
+delivery_minutes = 50      # the kitchen and the ride
+delivery_fee = 350
+free_delivery_from = 6000  # 0 means that delivery always costs the fee
+min_delivery = 1500        # the smallest order that gets delivered
+last_order_minutes = 30    # no new order this close to closing time
+max_portions = 30          # larger orders go to the staff
+service_percent = 10       # added to meals at a table only
+
+# Days closed on top of the weekly rest day, as "YYYY-MM-DD".
+[closed]
+dates = ["2027-04-13", "2027-04-14"]
+
+# One block for each branch. With a single branch, the agent never asks which one.
+#
+# hours: 24-hour local times. A closing time earlier than the opening time means after midnight.
+#        Leave a day out to close on that day.
+# tables: a table name can be used only once, over all branches. Old bookings point to it.
+# delivers_to: places that a guest may name in an address. The agent finds the branch with them.
+# phone: optional, such as phone = "0812345678". The agent reads it out when someone asks.
+
+[[branches]]
+id = "kandy"
+name = "Kandy"
+address = "12 Lake Road, Kandy"
+directions = "On the lake, five minutes on foot from the Temple of the Tooth."
+parking = "Free parking for ten cars behind the building."
+delivers_to = ["Kandy", "Peradeniya", "Katugastota", "Tennekumbura", "Ampitiya"]
+tables = [
+    { name = "T1", seats = 2, area = "Window" },
+    { name = "T2", seats = 2, area = "Window" },
+    { name = "T3", seats = 4, area = "Main room" },
+    { name = "T4", seats = 4, area = "Main room" },
+    { name = "T5", seats = 6, area = "Main room" },
+    { name = "T6", seats = 8, area = "Garden" },
+]
+[branches.hours]
 tuesday = ["12:00", "22:30"]
 wednesday = ["12:00", "22:30"]
 thursday = ["12:00", "22:30"]
@@ -23,46 +59,70 @@ friday = ["12:00", "23:30"]
 saturday = ["12:00", "23:30"]
 sunday = ["12:00", "22:00"]
 
-# Days closed on top of the weekly rest day, as "YYYY-MM-DD".
-[closed]
-dates = ["2027-04-13", "2027-04-14"]
+[[branches]]
+id = "colombo"
+name = "Colombo"
+address = "48 Flower Road, Colombo 7"
+directions = "Near Viharamahadevi Park, across from the tennis courts."
+parking = "Valet parking in the evening. By day, use the car park next door."
+delivers_to = ["Colombo", "Kollupitiya", "Bambalapitiya", "Borella", "Rajagiriya", "Nugegoda"]
+tables = [
+    { name = "C1", seats = 2, area = "Window" },
+    { name = "C2", seats = 2, area = "Window" },
+    { name = "C3", seats = 4, area = "Main room" },
+    { name = "C4", seats = 4, area = "Main room" },
+    { name = "C5", seats = 4, area = "Terrace" },
+    { name = "C6", seats = 6, area = "Terrace" },
+    { name = "C7", seats = 10, area = "Private room" },
+]
+[branches.hours]
+monday = ["11:30", "22:30"]
+tuesday = ["11:30", "22:30"]
+wednesday = ["11:30", "22:30"]
+thursday = ["11:30", "22:30"]
+friday = ["11:30", "00:30"]
+saturday = ["11:30", "00:30"]
+sunday = ["11:30", "22:30"]
 
-[[tables]]
-name = "T1"
-seats = 2
-area = "Window"
+[[branches]]
+id = "galle"
+name = "Galle"
+address = "7 Rampart Street, Galle Fort"
+directions = "Inside the fort, two minutes on foot from the lighthouse."
+parking = "No cars in the fort after 6 PM. Park at the main gate, three minutes on foot."
+delivers_to = ["Galle", "Unawatuna", "Karapitiya"]
+tables = [
+    { name = "G1", seats = 2, area = "Courtyard" },
+    { name = "G2", seats = 2, area = "Courtyard" },
+    { name = "G3", seats = 4, area = "Courtyard" },
+    { name = "G4", seats = 6, area = "Roof" },
+]
+[branches.hours]
+wednesday = ["17:00", "22:30"]
+thursday = ["17:00", "22:30"]
+friday = ["12:00", "23:00"]
+saturday = ["12:00", "23:00"]
+sunday = ["12:00", "22:00"]
 
-[[tables]]
-name = "T2"
-seats = 2
-area = "Window"
-
-[[tables]]
-name = "T3"
-seats = 4
-area = "Main room"
-
-[[tables]]
-name = "T4"
-seats = 4
-area = "Main room"
-
-[[tables]]
-name = "T5"
-seats = 6
-area = "Main room"
-
-[[tables]]
-name = "T6"
-seats = 8
-area = "Garden"
-
-# The agent may answer questions only from this list. Anything else becomes a message for staff.
+# The agent may answer questions only from this list, the branches and the menu. Anything else
+# becomes a message for the staff. Add what your guests ask most.
 [facts]
-food = "Sri Lankan rice and curry, seafood, and a small Western menu."
+food = "Sri Lankan rice and curry, kottu, seafood, and a small Western menu."
+bestsellers = "Guests order chicken kottu, black beef curry and watalappan most."
 vegetarian = "There are vegetarian and vegan dishes every day."
 halal = "The chicken and beef are halal. The kitchen also serves alcohol."
 allergies = "Staff can explain the ingredients, but the kitchen cannot promise that a dish is free of nuts."
-parking = "There is free parking for ten cars behind the building."
-children = "Children are welcome, and there are three high chairs."
-payment = "Cash and cards are accepted."
+spicy = "Every curry and kottu can be made mild, medium or hot."
+children = "Children are welcome. Every branch has high chairs and small portions of rice and curry."
+payment = "Cash and cards, at the table, at the counter or at the door. There is no online payment."
+delivery = "Our own riders deliver. Delivery takes about 50 minutes."
+late_guests = "A table is kept for 15 minutes. Guests who are later should call."
+wheelchair = "Kandy and Colombo have no steps. Galle has three steps at the door and no lift to the roof."
+wifi = "Free wifi in every branch. The staff give out the password."
+birthdays = "Guests may bring their own cake. Tell us when you book, and we bring candles."
+private_events = "The private room in Colombo is for up to ten guests. Larger events need the staff."
+dress_code = "There is no dress code."
+pets = "Dogs are welcome in the garden in Kandy and the courtyard in Galle."
+smoking = "Smoking is not allowed inside. There is a place for it outside each branch."
+gift_cards = "Sold at the counter of every branch."
+jobs = "Ask for the manager at the branch in the afternoon."

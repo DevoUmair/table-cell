@@ -48,15 +48,16 @@
 
 .intro { display: grid; gap: 0.75rem; }
 .intro h1 {
-  max-width: 14ch;
+  max-width: 16ch;
   margin-inline: auto;
-  font-size: clamp(2.25rem, 7vw, 3.75rem);
+  font-size: clamp(2.125rem, 6.5vw, 3.5rem);
   line-height: 1.02;
   font-stretch: 80%;
   letter-spacing: -0.015em;
   text-wrap: balance;
 }
 .intro p { font-size: 1.125rem; color: var(--quiet); text-wrap: balance; }
+.example { animation: appear 400ms ease-out; }
 .note { max-width: 24rem; font-size: 0.9375rem; color: var(--quiet); text-wrap: balance; }
 .status { min-height: 1.5rem; font-weight: 600; color: var(--quiet); }
 .page[data-phase="idle"] .status { display: none; }
@@ -142,6 +143,8 @@
 .page .round { width: 3.25rem; padding: 0; background: var(--raised); color: #fff; }
 .page .round:hover:not(:disabled) { background: #28594d; }
 .page .round[aria-pressed="true"]:not(:disabled) { background: #fff; color: #14231f; }
+.page .menuButton { min-height: 2.75rem; background: var(--raised); color: #fff; }
+.page .menuButton:hover { background: #28594d; }
 .down { transform: rotate(135deg); }
 
 .controls {
@@ -153,10 +156,101 @@
 }
 .time { justify-self: end; padding-right: 0.5rem; color: var(--quiet); }
 
-/* The conversation */
+/* The conversation, with the ticket next to it */
+
+.talk { flex: 1; min-height: 0; display: flex; justify-content: center; }
+.ticket {
+  order: 1;
+  flex: 0 0 24rem;
+  align-self: start;
+  max-height: 100%;
+  overflow-y: auto;
+  margin: 1.25rem 1.5rem 1.25rem 0;
+  padding: 1rem 1.25rem 1.375rem;
+  background: #fffdf7;
+  color: #14231f;
+  color-scheme: light;
+  /* The torn edge of a paper ticket. */
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+  animation: appear 300ms ease-out;
+}
+.ticket header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding-bottom: 0.5rem; border-bottom: 2px solid #14231f; }
+.ticket header span { padding: 0.0625rem 0.5rem; border-radius: 999px; background: #ece7d8; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+.ticket[data-state="confirmed"] header span { background: #1d6b57; color: #fff; }
+.ticket[data-state="cancelled"] header span { background: #a8261c; color: #fff; }
+.ticket small { display: block; color: #5d6560; }
+.code { padding-block: 0.5rem; font-size: 1.75rem; font-weight: 700; line-height: 1.1; letter-spacing: 0.04em; }
+.ticket li { display: grid; grid-template-columns: 1.5rem 1fr auto; gap: 0.25rem; padding-block: 0.375rem; border-bottom: 1px dashed #c9c3b0; overflow-wrap: anywhere; }
+.ticket .total { grid-template-columns: 1fr auto; border: 0; font-size: 1.1875rem; font-weight: 700; }
+.ticket dl { display: block; padding-top: 0.5rem; font-size: 0.9375rem; }
+.ticket dl div { display: grid; grid-template-columns: 4.5rem 1fr; gap: 0.5rem; padding-block: 0.1875rem; }
+.ticket dt { color: #5d6560; }
+
+/* The other cards that the agent shows: the branches, and the menu. The menu needs more room than
+   the orb. */
+
+.page:has([data-view="menu"]) .orb { width: 4.5rem; margin-block: 0; }
+
+.panel {
+  order: 1;
+  flex: 0 0 24rem;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 2.5rem);
+  min-height: 0;
+  margin: 1.25rem 1.5rem 1.25rem 0;
+  animation: appear 300ms ease-out;
+}
+.panel[data-view="branches"] { gap: 0.625rem; overflow-y: auto; padding: 3px; }
+.panel[data-view="branches"] > p { margin-top: -0.5rem; color: var(--quiet); }
+.page .branch {
+  display: grid;
+  justify-content: start;
+  justify-items: start;
+  gap: 0;
+  padding: 0.75rem 1.125rem;
+  border-radius: 14px;
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 400;
+  text-align: left;
+}
+.page .branch:hover { background: #28594d; }
+.branch strong { font-size: 1.1875rem; }
+.branch small { color: var(--yellow); }
+
+.tabs { flex: none; display: flex; gap: 0.5rem; padding-bottom: 0.625rem; }
+.page .tabs button { min-height: 2.75rem; padding: 0 1.125rem; background: var(--raised); color: #fff; }
+.page .tabs button[aria-pressed="true"] { background: #fffdf7; color: #14231f; }
+.tabs b { min-width: 1.5rem; padding-inline: 0.375rem; border-radius: 999px; background: var(--yellow); color: #14231f; }
+.panel .ticket { flex: 0 1 auto; align-self: stretch; width: auto; max-width: none; margin: 0; }
+.paper {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 1.25rem 1.25rem;
+  border-radius: 6px;
+  background: #fffdf7;
+  color: #14231f;
+  color-scheme: light;
+}
+.paper header { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding-block: 0.875rem 0.5rem; background: inherit; }
+.paper header span { color: #5d6560; font-size: 0.875rem; }
+.page .dishes button {
+  min-height: 2.75rem;
+  gap: 0.375rem;
+  padding: 0 0.875rem;
+  background: #ece7d8;
+  color: #14231f;
+}
+.page .dishes button:hover { background: var(--yellow); }
+.page .dishes button:focus-visible { outline-color: #14231f; outline-offset: 1px; }
 
 .conversation {
-  flex: 1;
+  flex: 0 1 46rem;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -184,6 +278,32 @@
 .speaker { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @keyframes appear { from { opacity: 0; transform: translateY(0.5rem); } }
 
+/* The menu */
+
+.menu { text-align: left; width: min(44rem, calc(100vw - 2rem)); max-height: 85dvh; overflow-y: auto; padding: 0 1.5rem 1.5rem; background: #fffdf7; color: #14231f; color-scheme: light; }
+.menu header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding-block: 1rem; background: inherit; }
+.page .menu button { min-height: 2.5rem; background: var(--green); color: #fff; }
+.menu > p { margin-top: 1rem; }
+
+.dishes { scroll-margin-top: 3.5rem; }
+.dishes h3 { margin: 1rem 0 0.25rem; padding-bottom: 0.25rem; border-bottom: 2px solid #14231f; }
+.dishes li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 0.4375rem; border-bottom: 1px dashed #c9c3b0; }
+.dishes li > span:last-child { display: grid; gap: 0.25rem; justify-items: stretch; text-align: right; white-space: nowrap; }
+.dishes small { color: #5d6560; }
+.dishes li > span:first-child small { display: block; }
+.dishes li[data-gone="true"] { color: #5d6560; }
+
+/* On a narrow screen the ticket comes first, and the talk scrolls below it. */
+@media (max-width: 56rem) {
+  .talk { flex-direction: column; justify-content: flex-start; }
+  .ticket { order: 0; flex: 0 0 auto; align-self: center; width: calc(100% - 2.25rem); max-width: 30rem; max-height: 34dvh; margin: 0.25rem 0 0; padding: 0.75rem 1rem 1.125rem; }
+  .code { font-size: 1.375rem; }
+  .panel { order: 0; flex: 0 0 auto; align-self: center; width: calc(100% - 2.25rem); max-width: 30rem; max-height: 46dvh; margin: 0.25rem 0 0; }
+  .panel .ticket { max-height: none; }
+  .conversation { flex: 1 1 0; }
+  .page:has(.panel) .orb { width: 3.5rem; margin-block: 0; }
+  .page:has(.panel) .stage { flex-direction: row; padding-block: 0.75rem 0.25rem; }
+}
 @media (max-width: 30rem) {
   .header, .controls { padding-inline: 1.125rem; }
   .lines { padding-inline: 1.125rem; }
@@ -198,5 +318,5 @@
 @media (prefers-reduced-motion: reduce) {
   .orb { transition: none; }
   .ball { transform: none; }
-  .ball i, .agent, .guest { animation: none; }
+  .ball i, .agent, .guest, .ticket, .panel, .example { animation: none; }
 }

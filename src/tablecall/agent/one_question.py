@@ -6,6 +6,7 @@ says goodbye. Asking it not to is not enough, so its reply passes through here b
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
@@ -18,6 +19,7 @@ MAX_LETTERS = 400
 
 _SENTENCE_END = re.compile(r"[.!:]\s+")
 _WORD = re.compile(r"\w")
+_TAKE_THE_BRANCH = {"note_details", "note_order", "check_tables", "show_menu"}
 
 
 async def one_question(reply: AsyncGenerator[Any, None]) -> AsyncGenerator[Any, None]:
@@ -53,6 +55,35 @@ async def one_question(reply: AsyncGenerator[Any, None]) -> AsyncGenerator[Any, 
     held = held[: held.find("?") + 1] or held
     if _WORD.search(held):
         yield held
+
+
+async def one_talking_tool(reply: AsyncGenerator[Any, None]) -> AsyncGenerator[Any, None]:
+    """Models like to call choose_branch together with the tool that does the work. Both would
+    speak, so only the second one stays, with the branch."""
+    held: list[llm.ChatChunk] = []
+    async with aclosing(reply):
+        async for chunk in reply:
+            if isinstance(chunk, llm.ChatChunk) and chunk.delta and chunk.delta.tool_calls:
+                held.append(chunk)
+                if chunk.delta.content:
+                    yield _with(chunk, chunk.delta.content, keep_tools=False)
+            else:
+                yield chunk
+    if not held:
+        return
+    calls = [call for chunk in held if chunk.delta for call in chunk.delta.tool_calls]
+    chosen = next((call for call in calls if call.name == "choose_branch"), None)
+    if chosen and any(call.name in _TAKE_THE_BRANCH for call in calls):
+        branch = {"branch": json.loads(chosen.arguments or "{}").get("branch")}
+        calls = [
+            call.model_copy(update={"arguments": json.dumps(branch | json.loads(call.arguments))})
+            if call.name in _TAKE_THE_BRANCH
+            else call
+            for call in calls
+            if call is not chosen
+        ]
+    delta = llm.ChoiceDelta(role="assistant", tool_calls=calls)
+    yield held[-1].model_copy(update={"delta": delta})
 
 
 def _with(chunk: llm.ChatChunk, words: str, *, keep_tools: bool = True) -> llm.ChatChunk:

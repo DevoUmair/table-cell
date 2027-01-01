@@ -10,6 +10,22 @@ export type Line = { id: string; from: "guest" | "agent"; text: string; final: b
 /** The models of this call, as the agent itself names them. */
 export type Models = { stt: string; llm: string; tts: string };
 
+/** The booking or the order of this call, as the agent has understood it so far. */
+export type Ticket = {
+  kind: "booking" | "order";
+  state: "open" | "confirmed" | "cancelled";
+  code: string;
+  rows: [string, string][];
+  lines?: { text: string; quantity: number; note: string; cost: number }[];
+  total?: number;
+  currency?: string;
+};
+
+/** What the agent puts on the page while it talks. */
+export type Show =
+  | { view: "branches" }
+  | { view: "menu"; category: string; only: string[] | null; sold_out: string[] };
+
 type Meter = { calculateVolume: () => number; cleanup: () => Promise<void> };
 
 // Loading a call takes a few seconds. After this long, every place is probably taken.
@@ -21,6 +37,9 @@ export function useCall() {
   const [agent, setAgent] = useState<AgentState>("listening");
   const [lines, setLines] = useState<Line[]>([]);
   const [models, setModels] = useState<Models | null>(null);
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [show, setShow] = useState<Show | null>(null);
+  const [branch, setBranch] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
 
@@ -63,6 +82,9 @@ export function useCall() {
     setAgent("listening");
     setLines([]);
     setModels(null);
+    setTicket(null);
+    setShow(null);
+    setBranch(null);
     setMuted(false);
     setError("");
     try {
@@ -84,12 +106,18 @@ export function useCall() {
       const readModels = ({ attributes: { stt, llm, tts } }: Participant) => {
         if (stt && llm && tts) setModels({ stt, llm, tts });
       };
+      const readPage = ({ ticket, show, branch }: Record<string, string>) => {
+        if (ticket) setTicket(JSON.parse(ticket) as Ticket | null);
+        if (show) setShow(JSON.parse(show) as Show | null);
+        if (branch) setBranch(JSON.parse(branch) as string | null);
+      };
       call.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
         if (track.kind !== Track.Kind.Audio || stopped()) return;
         document.body.append(track.attach());
         meters.current.agent = createAudioAnalyser(track as RemoteAudioTrack);
         answered = true;
         readModels(participant);
+        readPage(participant.attributes);
         setPhase("talking");
       });
       call.on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -99,6 +127,7 @@ export function useCall() {
         const state = changed["lk.agent.state"];
         if (participant.isLocal || stopped()) return;
         readModels(participant as Participant);
+        readPage(changed);
         if (state === "listening" || state === "thinking" || state === "speaking") setAgent(state);
       });
       call.on(RoomEvent.TranscriptionReceived, (segments, participant) => {
@@ -145,5 +174,30 @@ export function useCall() {
     setMuted(next);
   }, [muted]);
 
-  return { phase, agent, lines, models, muted, error, level, start, hangUp, toggleMute };
+  /** The same as saying it aloud. The agent stops talking and answers. */
+  const say = useCallback((text: string) => {
+    if (!room.current) return;
+    setLines((before) => [
+      ...before,
+      { id: `tapped-${before.length}`, from: "guest", text, final: true },
+    ]);
+    void room.current.localParticipant.sendText(text, { topic: "lk.chat" });
+  }, []);
+
+  return {
+    phase,
+    agent,
+    lines,
+    models,
+    ticket,
+    show,
+    branch,
+    muted,
+    error,
+    level,
+    start,
+    hangUp,
+    toggleMute,
+    say,
+  };
 }

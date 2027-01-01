@@ -12,12 +12,13 @@ from livekit import rtc
 from livekit.agents import AgentSession, ConversationItemAddedEvent, ErrorEvent, llm
 from livekit.agents.voice import io
 
-from ..agent.booking_agent import BookingAgent
+from ..agent.restaurant_agent import RestaurantAgent
 from ..agent.state import CallState
 from ..agent.stopwatch import Stopwatch
 from ..bookings import Booking, BookingService
 from ..calls import CallLog
 from ..measure import Turn
+from ..orders import Order, OrderService
 from .score import Sentence, word_errors
 
 SAMPLE_RATE = 16_000
@@ -49,6 +50,11 @@ class OnlyLooking(BookingService):
 
     def _refuse(self) -> NoReturn:
         raise RuntimeError("a benchmark run does not save bookings")
+
+
+class NoOrders(OrderService):
+    async def place(self, **_: object) -> Order:
+        raise RuntimeError("a benchmark run does not save orders")
 
 
 class NoMessages(CallLog):
@@ -158,7 +164,7 @@ async def play(
             await asyncio.sleep(0.05)
 
     async def talk() -> None:
-        await session.start(BookingAgent(state), record=False)
+        await session.start(RestaurantAgent(state), record=False)
         try:
             async with asyncio.timeout(PATIENCE):
                 # The guest hears the greeting first.

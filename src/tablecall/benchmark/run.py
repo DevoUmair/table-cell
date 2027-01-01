@@ -18,8 +18,8 @@ from ..agent.state import CallState
 from ..agent.worker import build_llm, build_session, chat_model, load_hearing
 from ..measure import Turn, TurnLog
 from ..restaurant import Restaurant
-from ..settings import Settings, get_settings
-from .fake_call import NoAnswer, NoMessages, OnlyLooking, play
+from ..settings import Service, Settings, get_settings
+from .fake_call import NoAnswer, NoMessages, NoOrders, OnlyLooking, play
 from .score import SENTENCES
 
 
@@ -29,6 +29,8 @@ async def run(arguments: argparse.Namespace) -> bool:
         logging.getLogger(name).setLevel(logging.CRITICAL)
     base = get_settings()
     restaurant = Restaurant.load(base.restaurant_file)
+    # The recorded guest names no branch, so the agent must not ask for one.
+    one_branch = restaurant.model_copy(update={"branches": restaurant.branches[:1]})
     setups = list(
         itertools.product(
             arguments.stt or [base.stt_model],
@@ -55,7 +57,12 @@ async def run(arguments: argparse.Namespace) -> bool:
                 settings = Settings(stt_model=stt_model, tts_model=tts_model)
                 name = f"{stt_model} + {_llm_name(settings, which)} + {tts_model}"
                 state = CallState(
-                    "benchmark", "browser", None, OnlyLooking(pool, restaurant), NoMessages(pool)
+                    "benchmark",
+                    "browser",
+                    None,
+                    OnlyLooking(pool, one_branch),
+                    NoOrders(pool, one_branch),
+                    NoMessages(pool),
                 )
                 try:
                     await asyncio.to_thread(load_hearing, settings)
@@ -89,28 +96,18 @@ async def run(arguments: argparse.Namespace) -> bool:
     return all_good
 
 
-def _llm(settings: Settings, which: str | None) -> llm.LLM:
+def _llm(settings: Settings, which: Service | None) -> llm.LLM:
     if which is None:
         return build_llm(settings)
-    if which == "main":
-        return chat_model(
-            settings.llm_base_url,
-            settings.llm_model,
-            settings.llm_api_key,
-            settings.llm_reasoning_effort,
-        )
-    if not (settings.llm_fallback_base_url and settings.llm_fallback_model):
-        raise NoAnswer("there is no second model in .env")
-    return chat_model(
-        settings.llm_fallback_base_url,
-        settings.llm_fallback_model,
-        settings.llm_fallback_api_key,
-        settings.llm_fallback_reasoning_effort,
-    )
+    if not (models := settings.service(which)):
+        raise NoAnswer(f"there is no {which} model in .env")
+    one = models[0]
+    return chat_model(one.base_url, one.name, one.key, one.effort)
 
 
-def _llm_name(settings: Settings, which: str | None) -> str:
-    return (settings.llm_fallback_model if which == "fallback" else settings.llm_model) or "none"
+def _llm_name(settings: Settings, which: Service | None) -> str:
+    models = settings.service(which or "main")
+    return models[0].name if models else "none"
 
 
 def _summary(turns: list[Turn]) -> str:

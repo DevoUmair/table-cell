@@ -6,17 +6,15 @@ import asyncio
 
 import asyncpg
 import pytest
-from livekit.agents import AgentSession
 from livekit.agents.testing import fake_job_context
 
-from tablecall.agent.booking_agent import BookingAgent
 from tablecall.agent.booking_flow import QUESTIONS
 from tablecall.agent.prompt import instructions
-from tablecall.agent.state import CallState
+from tablecall.agent.restaurant_agent import RestaurantAgent
 
-from .scripted_llm import Call, RunOn, ScriptedLLM
+from .conversation import CALLER
+from .scripted_llm import Call, RunOn
 
-CALLER = "+94771234567"
 DETAILS = {
     "guest_name": "Nimal",
     "day": "2027-01-02",
@@ -24,58 +22,6 @@ DETAILS = {
     "party_size": 4,
     "notes": "window seat",
 }
-
-
-class Conversation:
-    def __init__(self, session: AgentSession, model: ScriptedLLM, state: CallState) -> None:
-        self.session, self.model, self.state = session, model, state
-        self.heard = ""  # What the agent said after the guest's last words.
-        self.closed = asyncio.Event()
-        session.on("close", lambda _event: self.closed.set())
-
-    @property
-    def hung_up(self) -> bool:
-        return self.closed.is_set()
-
-    async def guest(self, words: str, *script: str | Call | RunOn) -> list[str]:
-        """Say something, let the model follow its script, and return what the tools said."""
-        self.model.script.extend(script)
-        result = await self.session.run(user_input=words)
-        assert not self.model.script, "the agent did not use the whole script"
-        self.heard = " | ".join(
-            event.item.text_content or ""
-            for event in result.events
-            if event.type == "message" and event.item.role == "assistant"
-        )
-        return [
-            event.item.output for event in result.events if event.type == "function_call_output"
-        ]
-
-
-@pytest.fixture
-async def call(service, log):
-    """Starts a call. `await call(None)` is a caller who hides their number."""
-    sessions = []
-
-    async def start(caller_phone: str | None = CALLER, channel="phone") -> Conversation:
-        state = CallState(
-            call_id=f"call-{len(sessions)}",
-            channel=channel,
-            caller_phone=caller_phone,
-            bookings=service,
-            log=log,
-        )
-        await log.start(state.call_id, caller_phone=caller_phone, channel=channel)
-        await state.recognise_caller()
-        model = ScriptedLLM()
-        session = AgentSession(llm=model, userdata=state)
-        sessions.append(session)
-        await session.start(BookingAgent(state))
-        return Conversation(session, model, state)
-
-    yield start
-    for session in sessions:
-        await session.aclose()
 
 
 async def saved(pool) -> int:
@@ -126,7 +72,7 @@ async def test_the_model_cannot_confirm_before_the_guest_has_answered(call, pool
     )
     *_, refused = await talk.guest(
         "Cancel my other booking",
-        Call("find_booking"),
+        Call("look_up"),
         Call("start_cancel", code=booking.code),
         Call("confirm"),
         "Shall I cancel it?",
@@ -223,7 +169,11 @@ async def test_after_a_bare_no_the_guest_is_asked_what_to_change(call, pool, wor
     talk = await call()
     await talk.guest("Book it", Call("note_details", **DETAILS))
     # What Gemini really did here: it made up a note, or it could save the booking.
-    for mistake in (Call("note_details", notes="correction needed"), Call("confirm")):
+    for mistake in (
+        Call("note_details", notes="correction needed"),
+        Call("confirm"),
+        Call("leave_message", guest_name="Nimal", message="The details are wrong."),
+    ):
         await talk.guest(words, mistake)
         assert talk.heard == "Sorry about that. What should I change?"
     assert await saved(pool) == 0
@@ -333,7 +283,7 @@ async def test_changing_and_cancelling(call, service, at):
     talk = await call()
     [found, _] = await talk.guest(
         "Move my booking to eight",
-        Call("find_booking"),
+        Call("look_up"),
         Call("start_change", code=booking.code, day="2027-01-02", at="20:00", party_size=2),
         "From 7 to 8 PM?",
     )
@@ -357,7 +307,7 @@ async def test_the_callers_own_bookings_are_known_from_the_start(call, service, 
         guest_name="Other", phone="+94779999999", party_size=2, starts_at=at(2, 19), source="staff"
     )
     talk = await call()
-    text = BookingAgent(talk.state).instructions
+    text = RestaurantAgent(talk.state).instructions
     assert mine.code in text and other.code not in text
     await talk.guest("Cancel my booking", Call("start_cancel", code=mine.code), "Cancel it?")
     await talk.guest("Yes", Call("confirm"))
@@ -371,11 +321,11 @@ async def test_a_caller_cannot_touch_someone_elses_booking(call, service, at):
     talk = await call()
     not_mine, refused = await talk.guest(
         "Cancel the booking for Other",
-        Call("find_booking"),
+        Call("look_up"),
         Call("start_cancel", code=booking.code),
         "What is the code?",
     )
-    assert "Nothing found" in not_mine and "find_booking first" in refused
+    assert "Nothing found" in not_mine and "look_up first" in refused
 
 
 async def test_codes_cannot_be_guessed(call, service, at):
@@ -384,8 +334,8 @@ async def test_codes_cannot_be_guessed(call, service, at):
     )
     talk = await call()
     for _ in range(3):
-        await talk.guest("Try", Call("find_booking", code="111"), "Again?")
-    [answer] = await talk.guest("Try", Call("find_booking", code=booking.code), "Sorry.")
+        await talk.guest("Try", Call("look_up", code="111"), "Again?")
+    [answer] = await talk.guest("Try", Call("look_up", code=booking.code), "Sorry.")
     assert "Too many wrong codes" in answer
 
 

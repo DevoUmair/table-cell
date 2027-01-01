@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 import aiohttp
 from livekit import api
 from livekit.agents import APIConnectOptions, APIStatusError, function_tool, llm
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 from . import db
 from .restaurant import Restaurant
-from .settings import GROQ, GROQ_URL, Settings, get_settings
+from .settings import GROQ, GROQ_URL, LanguageModel, Settings, get_settings
 
 
 class Problem(Exception):
     """Something the owner of .env can fix, said in words."""
+
+
+class LimitUsedUp(Problem):
+    """Normal on a free plan. The next model answers the calls until it ends."""
 
 
 async def run() -> bool:
@@ -32,13 +37,16 @@ async def run() -> bool:
         ("LiveKit", _livekit),
         ("Speech recognition", _hearing),
         ("Voice", _voice),
-        ("Language model", _first_model),
-        ("Fallback model", _second_model),
     ]
-    passed = True
+    for one in settings.language_models():
+        checks.append(("Language model", partial(_model, one)))
+    passed, used_up = True, 0
     for name, check in checks:
         try:
             print(f"OK    {name}: {await check(settings)}")
+        except LimitUsedUp as problem:
+            used_up += 1
+            print(f"WAIT  {name}: {problem}")
         except Problem as problem:
             passed = False
             print(f"FAIL  {name}: {problem}")
@@ -46,7 +54,12 @@ async def run() -> bool:
             # Only the kind of error: its text can hold an address with a password in it.
             passed = False
             print(f"FAIL  {name}: {type(error).__name__}")
-    print("\nEverything works." if passed else "\nFix the lines with FAIL, then run this again.")
+    if used_up == len(settings.language_models()):
+        passed = False
+        print(
+            "\nNo language model can answer now. Wait for a limit to start again, or add a model."
+        )
+    print("\nEverything works." if passed else "\nFix what is wrong above, then run this again.")
     return passed
 
 
@@ -129,40 +142,21 @@ async def _voice(settings: Settings) -> str:
     return "Pocket TTS is running"
 
 
-async def _first_model(settings: Settings) -> str:
-    return await _model(
-        settings.llm_base_url,
-        settings.llm_model,
-        settings.llm_api_key,
-        settings.llm_reasoning_effort,
-    )
-
-
-async def _second_model(settings: Settings) -> str:
-    if not (settings.llm_fallback_base_url and settings.llm_fallback_model):
-        return "none is set, which is allowed"
-    return await _model(
-        settings.llm_fallback_base_url,
-        settings.llm_fallback_model,
-        settings.llm_fallback_api_key,
-        settings.llm_fallback_reasoning_effort,
-    )
-
-
 @function_tool
 async def free_tables(day: str) -> str:
     """Look up how many tables are free on a day."""
     return "3 tables are free."
 
 
-async def _model(url: str, name: str, key: SecretStr, effort: str | None) -> str:
+async def _model(one: LanguageModel, _settings: Settings) -> str:
     """Ask for a tool call, and then continue a turn that another model began."""
     # Imported here, because the agent takes a few seconds to load.
     from .agent.worker import chat_model
 
-    if not key.get_secret_value():
-        raise Problem("the API key is empty")
-    model = chat_model(url, name, key, effort)
+    name = one.name
+    if not one.key.get_secret_value():
+        raise Problem(f"the API key of {name} is empty")
+    model = chat_model(one.base_url, name, one.key, one.effort)
     question = llm.ChatContext.empty()
     question.add_message(role="system", content="Use the tool before you answer.")
     question.add_message(role="user", content="How many tables are free on Saturday?")
@@ -177,18 +171,20 @@ async def _model(url: str, name: str, key: SecretStr, effort: str | None) -> str
         first = await _ask(model, question)
         second = await _ask(model, answered)
     except APIStatusError as error:
+        if error.status_code == 429:
+            raise LimitUsedUp(f"the free limit of {name} is used up for now") from error
         hint = {
             400: "refused the request or the key",
             401: "refused the key",
+            402: "wants to be paid first",
             403: "refused the key",
             404: f"does not know the model {name}",
-            429: "the free quota is used up for now",
         }.get(error.status_code, "answered with an error")
-        raise Problem(f"{hint} (HTTP {error.status_code})") from error
+        raise Problem(f"{name}: {hint} (HTTP {error.status_code})") from error
     finally:
         await model.aclose()
     if not first.tool_calls:
-        raise Problem(f"{name} answered without using the tool, so it cannot book")
+        raise Problem(f"{name} answered without using the tool, so do not trust it with bookings")
     if not second.text:
         raise Problem(f"{name} gave no answer after the tool")
     return f"{name} answers and uses tools"

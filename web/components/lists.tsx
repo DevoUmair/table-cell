@@ -6,9 +6,12 @@ const OUTCOME: Record<string, string> = {
   booked: "Booked",
   changed: "Changed a booking",
   cancelled: "Cancelled a booking",
+  ordered: "Ordered food",
+  order_changed: "Changed an order",
+  order_cancelled: "Cancelled an order",
   message: "Left a message",
   transferred: "Passed to staff",
-  no_action: "No booking",
+  no_action: "Only asked",
   refused: "Over the daily limit",
   failed: "Technical problem",
 };

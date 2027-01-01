@@ -19,7 +19,7 @@ if not exist "web\node_modules" (
   call npm install
   popd
 )
-start "Tablecell voice" cmd /k uvx --python 3.12 --with torch==2.14.0 --with tokenizers==0.23.2 --with huggingface-hub==1.32.0 pocket-tts@4.0.1 serve --port 8001
+start "Tablecell voice" cmd /k uvx --python 3.12 --with torch==2.14.0 --with tokenizers==0.23.2 --with huggingface-hub==1.32.0 pocket-tts@4.0.1 serve --language english_7m_2026-10 --port 8001
 start "Tablecell API" cmd /k uv run --no-sync tablecall api
 start "Tablecell agent" cmd /k uv run --no-sync tablecall agent dev
 start "Tablecell staff page" /d "%~dp0web" cmd /k npm run dev
