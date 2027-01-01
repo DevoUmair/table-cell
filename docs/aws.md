@@ -20,12 +20,14 @@ You need:
 | Setting | Value |
 | --- | --- |
 | System | Ubuntu Server 24.04, x86-64 |
-| Type | 4 virtual cores and 8 GB of memory, such as `c7i.xlarge` |
+| Type | 4 virtual cores and 8 GB of memory, such as `c6a.xlarge` |
 | Disk | 30 GB, gp3 |
 | Address | Attach an Elastic IP, or the address changes every time you stop the server |
 
-A `c7i.xlarge` in Mumbai costs [about $0.18 an hour](https://www.doit.com/compute/spot/ap-south-1/c7i.xlarge),
-so about $130 for a month without a stop. **Stop the instance when you are not showing the demo.**
+[Setting up a new server](aws-server.md) has every click and command for this, in order.
+
+On 2 January 2027, a `c6a.xlarge` in Mumbai [cost $0.0935 an hour](https://aws.amazon.com/ec2/pricing/on-demand/),
+so about $68 for a month without a stop. **Stop the instance when you are not showing the demo.**
 A stopped server still costs a little for the disk and the Elastic IP. Set a budget alert in AWS.
 
 Smaller servers may work for one call at a time. Measure before you choose one.
@@ -108,6 +110,8 @@ for example `STT_MODEL` with the value `whisper-base.en`. Variables are visible 
 the next version could not sign in.
 
 ### Docker on the server
+
+This does step 3 of [Setting up a new server](aws-server.md). Skip it if you have done that step already.
 
 ```
 curl -fsSLO https://raw.githubusercontent.com/DevoUmair/table-cell/main/deploy/aws/setup.sh
@@ -255,6 +259,7 @@ For an update: `git pull`, and then `docker compose up -d --build`. After a chan
 | "The assistant is busy with other calls" | `docker compose logs agent`. The agent is not running, or `MAX_CALLS_AT_ONCE` is reached. |
 | The conversation appears, but there is no voice | `docker compose logs tts` |
 | "I have a technical problem" | The model keys or their quota: `docker compose exec api tablecall check` |
+| `docker: unknown command: docker compose` | Docker Compose is missing: `sudo apt install -y docker-compose-v2`. More such messages are in [the server guide](aws-server.md#when-a-deployment-fails). |
 | **Continuous Deployment** waits and does not start | The runner. Is the server on? On the page **Runners** it must be **Idle**, with the label `table-cell-ec2`. |
 | The API does not start after a new `POSTGRES_PASSWORD` | Put the first password back, and run the workflow again |
 | The staff page asks for the password again and again | `SECURE_COOKIES=true` works only on an `https://` address |

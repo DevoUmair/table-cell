@@ -218,6 +218,7 @@ docker compose exec api tablecall check
 
 Guests then use `https://your-domain`, and staff use `https://your-domain/staff`.
 
+- [Setting up a new server](docs/aws-server.md): which AWS machine and disk to choose, and every command
 - [Deploying it on a server](docs/aws.md): every step on AWS EC2, with ports, HTTPS, updates, backups
   and a list of problems and their causes
 - [Connecting a phone number](docs/phone.md): real calls through LiveKit or Twilio
